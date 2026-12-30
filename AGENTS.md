@@ -1,6 +1,7 @@
 # ssh-atlas — Project Engineering Rules
 
-- **Stack:** Rust (edition 2024, `russh` + `tokio` + `rmcp`) core workspace + thin TypeScript VS Code / Open VSX adapter (`adapters/vscode-open-vsx/`).
+- **Stack:** Zero-external-crate Rust (edition 2024, std-only core — no `source =` entries in `Cargo.lock`) + thin TypeScript VS Code / Open VSX adapter (`adapters/vscode-open-vsx/`).
+- **Zero External Crates Policy:** Preserve `0` external Rust crates in `Cargo.lock` (enforced by `scripts/run_qa_checks.ps1` and `.github/workflows/ci.yml`). Do not add crates.io/git dependencies without explicit user approval.
 - **License:** MIT — all dependencies must remain MIT/Apache-2.0/BSD/ISC compatible (no AGPL/GPL; enforced via `cargo deny`).
 - **Source of Truth:** `docs/aisdlc/00..07_*.md` (`REQ-*` → `ADR-*` → `US-*` → `TASK-*` → `TC-*` → `SEC-*` → `INFRA-*` → `SLO-*`).
 - **Security Invariants (`SEC-001..SEC-010`):**
@@ -14,4 +15,5 @@
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`
   - `cargo test --workspace`
-  - `python C:\Users\ANIL\.gemini\config\skills\aisdlc-flow-orchestrator\scripts\validate_traceability.py docs/aisdlc --strict`
+  - `.\scripts\run_qa_checks.ps1` (includes traceability, zero-external-crates check, fmt, clippy, workspace tests, adapter checks, secret scan)
+  - `python $env:USERPROFILE\.gemini\config\skills\aisdlc-flow-orchestrator\scripts\validate_traceability.py docs/aisdlc --strict`

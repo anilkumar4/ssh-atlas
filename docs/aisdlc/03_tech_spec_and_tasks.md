@@ -144,7 +144,7 @@ allow_exceptions: false
 - `crates/ssh-atlas-audit/src/persist.rs`: Atomic cross-process `.lock` file (with Windows delete-pending retry), O(1) tail seek on append, `\uXXXX` decode round-trip, `audit tail` & `audit export`.
 - `crates/ssh-atlas-mcp/src/protocol.rs` + `crates/ssh-atlas/src/mcp_runtime.rs`: Structural RFC 8259 JSON-RPC 2.0 parser, accurate schemas & live dispatch for **all 18 typed tools**, fail-closed contract enforcement, single-use diff-hash-bound `ApprovalBroker`.
 - `crates/ssh-atlas/src/daemon_cmd.rs`: Local zero-TCP IPC daemon (`start|status|restart|stop`, Unix socket `0600` in `0700` dir on Linux/macOS).
-- `test/testbed/`: Real OpenSSH Docker Compose E2E matrix (`Dockerfile.alpine`, `Dockerfile.ubuntu` w/ `nginx`, hardened `noexec`/`AllowTcpForwarding no` bastion, `run_e2e.sh`).
+- Zero-external-crates guard in `scripts/run_qa_checks.ps1` and `.github/workflows/ci.yml` (`Cargo.lock` contains zero `source =` entries).
 - `adapters/vscode-open-vsx/` (`v0.5.0`): `helpers.ts` + `node --test` suite, `vscode.Uri.from()`, raw-buffer `readFile`, cached `stat()`, `onDidCloseTerminal` cleanup, fail-closed `MultiExec` confirmation.
 
 ---

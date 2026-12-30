@@ -18,7 +18,17 @@ if (Test-Path $validator) {
     Write-Host "SKIP: validate_traceability.py not found (set AISDLC_VALIDATOR env var to enable)"
 }
 
-Write-Host "`n=== 2. Rust Workspace Checks (fmt, clippy, test) ==="
+Write-Host "`n=== 2. Zero External Crates Guard ==="
+$extHits = Select-String -Path (Join-Path $repoRoot "Cargo.lock") -Pattern '^source = ' -ErrorAction SilentlyContinue
+if ($extHits) {
+    Write-Host "FAIL: external Rust crate detected in Cargo.lock (zero-external-crates policy violated):"
+    $extHits | ForEach-Object { Write-Host "  Line $($_.LineNumber): $($_.Line)" }
+    $exitCode = 1
+} else {
+    Write-Host "PASS: Cargo.lock contains zero external crates"
+}
+
+Write-Host "`n=== 3. Rust Workspace Checks (fmt, clippy, test) ==="
 if (Get-Command cargo -ErrorAction SilentlyContinue) {
     cargo fmt --check
     if ($LASTEXITCODE -ne 0) { $exitCode = 1 }
@@ -30,7 +40,7 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
     Write-Host "SKIP: cargo not installed yet (run: winget install Rustlang.Rustup)"
 }
 
-Write-Host "`n=== 3. VS Code / Open VSX Adapter Checks ==="
+Write-Host "`n=== 4. VS Code / Open VSX Adapter Checks ==="
 $adapterDir = Join-Path $repoRoot "adapters\vscode-open-vsx"
 if (Test-Path (Join-Path $adapterDir "node_modules")) {
     Push-Location $adapterDir
@@ -45,18 +55,18 @@ if (Test-Path (Join-Path $adapterDir "node_modules")) {
     Write-Host "SKIP: adapters/vscode-open-vsx/node_modules missing (run: npm install)"
 }
 
-Write-Host "`n=== 4. Secret Hygiene Quick Scan ==="
+Write-Host "`n=== 5. Secret Hygiene Quick Scan ==="
 $hits = Get-ChildItem -Recurse -File -Exclude *.md,*.lock,*.yaml,*.yml |
     Where-Object { $_.FullName -notmatch '\\\.git\\|\\target\\|\\node_modules\\' } |
     Select-String -Pattern "BEGIN (RSA|OPENSSH|EC|DSA|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16}" -ErrorAction SilentlyContinue
 if ($hits) {
-    $realHits = $hits | Where-Object { $_.Path -notmatch 'ssh-atlas-redact|run_e2e\.sh|run_qa_checks\.ps1' }
+    $realHits = $hits | Where-Object { $_.Path -notmatch 'ssh-atlas-redact|run_qa_checks\.ps1' }
     if ($realHits) {
         Write-Host "FAIL: potential secret patterns found:"
         $realHits | ForEach-Object { Write-Host "  $($_.Path):$($_.LineNumber)" }
         $exitCode = 1
     } else {
-        Write-Host "PASS: matches limited to synthetic unit/E2E tests"
+        Write-Host "PASS: matches limited to synthetic unit tests"
     }
 } else {
     Write-Host "PASS: zero private key / AWS key patterns found"

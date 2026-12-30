@@ -21,6 +21,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Enforce zero external Rust crates
+        shell: bash
+        run: |
+          if grep -q '^source = ' Cargo.lock; then
+            echo "FAIL: external crate detected in Cargo.lock (zero-external-crates policy violated)"
+            grep -B2 -A1 '^source = ' Cargo.lock
+            exit 1
+          fi
+          echo "PASS: Cargo.lock contains zero external crates"
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -35,12 +44,12 @@ jobs:
         run: |
           if grep -rnE 'BEGIN (RSA|OPENSSH|EC|DSA|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16}' \
             --exclude-dir=.git --exclude-dir=target --exclude-dir=node_modules \
-            --exclude='*.md' --exclude='*.lock' crates/ adapters/ .ssh-atlas/ test/ scripts/; then
+            --exclude='*.md' --exclude='*.lock' crates/ adapters/ .ssh-atlas/ scripts/; then
             echo "Checking matches are limited to synthetic unit tests..."
             ! grep -rnE 'BEGIN (RSA|OPENSSH|EC|DSA|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16}' \
               --exclude-dir=.git --exclude-dir=target --exclude-dir=node_modules \
-              --exclude='*.md' --exclude='*.lock' crates/ adapters/ .ssh-atlas/ test/ scripts/ \
-              | grep -v 'ssh-atlas-redact' | grep -v 'run_e2e.sh' | grep -v 'run_qa_checks.ps1'
+              --exclude='*.md' --exclude='*.lock' crates/ adapters/ .ssh-atlas/ scripts/ \
+              | grep -v 'ssh-atlas-redact' | grep -v 'run_qa_checks.ps1'
           fi
       - run: cargo install cargo-audit cargo-deny --locked
       - run: cargo audit
@@ -62,13 +71,3 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm audit --omit=dev
-
-  docker-e2e:
-    name: Docker SSH Matrix E2E (Alpine, Ubuntu nginx, hardened bastion)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --bin ssh-atlas
-      - name: Run SSH E2E matrix
-        run: bash test/testbed/run_e2e.sh

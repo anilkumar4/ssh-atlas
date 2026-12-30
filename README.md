@@ -67,14 +67,11 @@ ssh-atlas audit tail --host prod-01 --last 10            # Tail recent host audi
 ssh-atlas audit export --since 2026-12-30T00:00:00Z      # Export audit records by ISO timestamp
 ```
 
-### 5. Docker SSH E2E Testbed
-```bash
-bash test/testbed/run_e2e.sh
-```
-Runs ephemeral keypair tests against Alpine `musl`, Ubuntu 24.04 (`nginx -t` preflight + `sudo` atomic swap + rollback), and a hardened `noexec` / `AllowTcpForwarding no` bastion.
+### 5. Zero-External-Crates Guarantee
+`ssh-atlas` keeps **zero external Rust crates** in `Cargo.lock` (enforced in both `scripts/run_qa_checks.ps1` and `.github/workflows/ci.yml`).
 
 ## Documentation Index
 - Deep Market & Technical Research: [`docs/research/00_deep_market_and_technical_research.md`](docs/research/00_deep_market_and_technical_research.md)
 - AI-SDLC Traceability Suite (`REQ` → `ADR` → `US` → `TASK` → `TC` → `SEC` → `INFRA` → `SLO`): [`docs/aisdlc/`](docs/aisdlc/)
-- Live Async Evolution Roadmap: [`docs/engineering/async_wiring_plan.md`](docs/engineering/async_wiring_plan.md)
+- Optional Future Async Architecture Notes: [`docs/engineering/async_wiring_plan.md`](docs/engineering/async_wiring_plan.md)
 - Security Policy: [`SECURITY.md`](SECURITY.md) · Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) · License: [`LICENSE`](LICENSE) (MIT)

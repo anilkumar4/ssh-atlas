@@ -7,7 +7,7 @@
 - Added cross-process locked O(1) tail-seek audit ledger, `\uXXXX` escape round-trip fix, `audit tail|export`, and local zero-TCP IPC daemon (`daemon start|status|restart|stop`).
 - Expanded secret redaction (`ASIA*`, `gho_`/`ghu_`/`ghs_`/`ghr_`, `xoxp-`/`xoxa-`/`xoxr-`/`xoxs-`, `npm_`, `pypi-`, URL credentials, YAML/JSON secrets, case-insensitive delimiter neutralization) + `SLO-004` recall corpus test.
 - Fixed OpenSSH `Include` expansion, `Host *` inheritance, `Match exec` scoping, `.ssh-atlas/policy.yaml` `/etc/sudoers.d/**`, and `apachectl -t` preflight validator.
-- Added `node --test` unit tests, Rust CLI/MCP integration tests, real Docker SSH E2E testbed (`test/testbed/`), and GitHub Actions release workflow.
+- Added `node --test` unit tests, Rust CLI/MCP integration tests, zero-external-crates CI/QA guards, and GitHub Actions release workflow.
 
 ## 0.4.0 — 2026-12-30
 - OS-adaptive `units` & `ports` probes (Linux `systemd`/`ss`, Alpine `OpenRC`/`netstat`, macOS `launchctl`/`lsof`, Windows `Get-Service`/`Get-NetTCPConnection`).

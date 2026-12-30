@@ -32,6 +32,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - name: Enforce zero external Rust crates
+        shell: bash
+        run: |
+          if grep -q '^source = ' Cargo.lock; then
+            echo "FAIL: external crate detected in Cargo.lock"
+            exit 1
+          fi
       - run: cargo build --release --bin ssh-atlas --target ${{ matrix.target }}
       - name: Package binary + SHA-256
         shell: bash
