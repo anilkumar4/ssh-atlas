@@ -188,11 +188,27 @@ fn load_policy_inner(
     let mut policy = parse_policy_yaml(&raw)?;
     if !policy.extends.is_empty() {
         let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let canon_base = base_dir
+            .canonicalize()
+            .unwrap_or_else(|_| base_dir.to_path_buf());
         let parents = std::mem::take(&mut policy.extends);
         let mut combined: Option<ContractPolicy> = None;
         for parent_rel in parents {
             let parent_path = base_dir.join(&parent_rel);
-            let parent = load_policy_inner(&parent_path, visited)?;
+            let canon_parent = parent_path.canonicalize().map_err(|err| {
+                contract_err(format!(
+                    "cannot resolve extended contract '{}': {err}",
+                    parent_path.display()
+                ))
+            })?;
+            if !canon_parent.starts_with(&canon_base) {
+                return Err(contract_err(format!(
+                    "contract extends path '{}' escapes contract directory '{}'",
+                    parent_rel,
+                    base_dir.display()
+                )));
+            }
+            let parent = load_policy_inner(&canon_parent, visited)?;
             combined = Some(match combined {
                 None => parent,
                 Some(acc) => acc.merge_child(parent),
@@ -670,6 +686,21 @@ allow_exceptions: false
             merged.evaluate_write("dev-01", "/etc/shadow"),
             ContractDecision::Deny { .. }
         ));
+
+        // Escaping contract directory via `extends: ["../escape.yaml"]` must fail closed.
+        let escape_path = dir.parent().expect("parent").join("escape.yaml");
+        fs::write(&escape_path, SAMPLE_POLICY).expect("write escape");
+        let bad_child = dir.join("bad_child.yaml");
+        fs::write(
+            &bad_child,
+            "schema_version: 2\ntier: group\nname: bad\nextends:\n  - \"../escape.yaml\"\n",
+        )
+        .expect("write bad child");
+        assert_eq!(
+            load_policy_with_extends(&bad_child).unwrap_err().code,
+            ErrorCode::ContractViolation
+        );
+        let _ = fs::remove_file(&escape_path);
         let _ = fs::remove_dir_all(&dir);
     }
 

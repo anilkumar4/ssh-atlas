@@ -244,8 +244,9 @@ fn redact_key_value_secrets(line: &str) -> (String, usize) {
     let mut hits = 0usize;
     let mut out = String::with_capacity(line.len());
 
-    // Handle whitespace-separated env pairs like `FOO=bar PASSWORD=secret BAZ=ok`.
-    if line.contains('=') {
+    // Handle whitespace-separated env pairs like `FOO=bar PASSWORD=secret BAZ=ok`,
+    // then also scan the result for YAML/JSON `key: value` pairs on the same line.
+    let working = if line.contains('=') {
         let mut rest = line;
         while !rest.is_empty() {
             let leading_ws = rest.len() - rest.trim_start().len();
@@ -295,12 +296,14 @@ fn redact_key_value_secrets(line: &str) -> (String, usize) {
             }
             rest = &after_eq[val_len..];
         }
-        return (out, hits);
-    }
+        std::mem::take(&mut out)
+    } else {
+        line.to_string()
+    };
 
     // Handle JSON/YAML `key: value` / `"password": "secret"` across multiple pairs on one line.
-    if line.contains(':') {
-        let mut rest = line;
+    if working.contains(':') {
+        let mut rest = working.as_str();
         while let Some(colon_pos) = rest.find(':') {
             let lhs = &rest[..colon_pos];
             let after_colon = &rest[colon_pos + 1..];
@@ -340,7 +343,7 @@ fn redact_key_value_secrets(line: &str) -> (String, usize) {
         return (out, hits);
     }
 
-    (line.to_string(), hits)
+    (working, hits)
 }
 
 fn measure_assignment_value(after_eq: &str) -> (usize, bool) {
@@ -443,6 +446,12 @@ DATABASE_URL=postgres://admin:supersecret@db.internal:5432/app
         let (y, yh) = redact_secrets("api_key: s3cr3t-yaml-value");
         assert_eq!(yh, 1);
         assert!(y.contains("api_key: [REDACTED:kv_secret]"));
+
+        // Mixed `=` and `:` on the same line must redact both.
+        let (m, mh) = redact_secrets("url=https://example.com password: mixed-secret-value");
+        assert_eq!(mh, 1);
+        assert!(m.contains("url=https://example.com"));
+        assert!(!m.contains("mixed-secret-value"));
     }
 
     #[test]

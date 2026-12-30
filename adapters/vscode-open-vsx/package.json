@@ -120,7 +120,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "esbuild src/extension.ts --bundle --platform=node --external:vscode --outfile=dist/extension.js",
-    "test": "node --experimental-strip-types --test test/*.test.ts"
+    "test": "node --experimental-strip-types --test test/*.test.mts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

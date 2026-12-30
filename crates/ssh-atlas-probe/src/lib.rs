@@ -176,7 +176,7 @@ pub fn build_dead_man_arm_argv() -> Vec<String> {
     vec![
         "/bin/sh".to_string(),
         "-c".to_string(),
-        "nohup /bin/sh -c 'sleep \"$3\"; if [ -f \"$4\" ]; then cp -pf -- \"$2\" \"$1\"; rm -f -- \"$4\"; (command -v sshd >/dev/null 2>&1 && sshd -t -f \"$1\" && (systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || service ssh reload 2>/dev/null || true)) >/dev/null 2>&1; fi' _ \"$1\" \"$2\" \"$3\" \"$4\" >/dev/null 2>&1 & echo $!"
+        "nohup /bin/sh -c 'sleep \"$3\"; if [ -f \"$4\" ]; then cp -pf -- \"$2\" \"$1\"; rm -f -- \"$4\"; (command -v sshd >/dev/null 2>&1 && sshd -t -f \"$1\" && (systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || service ssh reload 2>/dev/null || true)) >/dev/null 2>&1; fi' _ \"$1\" \"$2\" \"$3\" \"$4\" </dev/null >/dev/null 2>&1 & echo $!"
             .to_string(),
         "_".to_string(),
     ]
@@ -282,6 +282,12 @@ mod tests {
                 "sshd.service"
             ]
         );
+    }
+
+    #[test]
+    fn dead_man_switch_script_closes_stdin_to_prevent_ssh_hang() {
+        let argv = build_dead_man_arm_argv();
+        assert!(argv[2].contains("</dev/null >/dev/null 2>&1 &"));
     }
 
     #[test]

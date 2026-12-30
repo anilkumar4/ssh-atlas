@@ -1,6 +1,6 @@
-# Live Async Integration Plan (Post-Zero-Dep Core)
+# Optional Future Async Architecture Notes
 
-> **Purpose:** Wire live SSH, SFTP, IPC socket, and stdio MCP transports onto the 14 zero-dependency domain crates **without changing any security, contract, audit, or preflight logic**.
+> **Status:** **Deferred / Opt-In Only.** The active `ssh-atlas` policy enforces **zero external Rust crates** in `Cargo.lock` (`scripts/run_qa_checks.ps1`, `.github/workflows/ci.yml`). Do **not** add crates below without explicit maintainer approval to amend `AGENTS.md`.
 
 ## 1. Crate Additions (Run Once Rust Is Installed)
 
@@ -28,5 +28,5 @@ Verify latest MIT/Apache-2.0 compatible versions on crates.io and keep `cargo de
    - `contract.evaluate_write()` → `snapshot.check_optimistic_lock()` → `snapshot.capture()` → `approval.request()` / `consume()` → `probe::build_same_dir_stage_argv()` → `preflight::detect_validator()` → `DeadManSwitch::arm()` → atomic `mv` → fresh probe → `DeadManSwitch::resolve()` → `audit.append()`.
 4. **MCP Stdio Server (`REQ-009`, `SEC-001`, `SEC-002`):**
    - Register all 18 `TOOL_CATALOG` entries via `rmcp`, gate every call with `check_tool_allowed()`, redact every remote response via `wrap_untrusted_remote_data()`, and forward over the local IPC endpoint to `ssh-atlasd`.
-5. **Docker SSH E2E (`TC-02..TC-18`):**
-   - Start `test/testbed/docker-compose.yml`, bootstrap ephemeral test `sshd` keys inside CI only, and execute full end-to-end Gate B suite.
+5. **Optional Future Remote Matrix (`TC-02..TC-18`):**
+   - Docker SSH testbed is intentionally omitted from the repo for now; reintroduce only if live multi-distro container E2E becomes necessary.

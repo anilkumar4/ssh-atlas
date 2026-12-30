@@ -7,7 +7,7 @@
 //! broker, snapshot persistence, and locked hash-chained audit logging.
 
 use crate::probe_cmd::perform_atomic_write;
-use ssh_atlas_approval::ApprovalBroker;
+use ssh_atlas_approval::{ApprovalBroker, consume_persisted_ticket, persist_approval_request};
 use ssh_atlas_audit::AuditLedger;
 use ssh_atlas_audit::persist::{append_entry_to_file, read_tail_entries};
 use ssh_atlas_audit::sha256_hex;
@@ -413,7 +413,14 @@ fn dispatch_tool(
             );
             if let Some(content) = args.get("content") {
                 let diff_sha = sha256_hex(content.as_bytes());
-                let ticket = broker.request(host, path, &diff_sha, unix_now_secs(), 300);
+                let ticket = persist_approval_request(
+                    &state_dir(workspace),
+                    host,
+                    path,
+                    &diff_sha,
+                    unix_now_secs(),
+                    300,
+                )?;
                 let _ = write!(
                     summary,
                     "\ndiff_sha256={diff_sha} approval_id={}",
@@ -443,7 +450,15 @@ fn dispatch_tool(
             let diff_sha = sha256_hex(content.as_bytes());
             let mut approved = env_tier == EnvTier::Dev;
             if let Some(appr_id) = args.get("approval_id") {
-                broker.consume(appr_id, host, path, &diff_sha, unix_now_secs())?;
+                consume_persisted_ticket(
+                    &state_dir(workspace),
+                    appr_id,
+                    host,
+                    path,
+                    &diff_sha,
+                    unix_now_secs(),
+                )
+                .or_else(|_| broker.consume(appr_id, host, path, &diff_sha, unix_now_secs()))?;
                 approved = true;
             }
             let (pre_sha, post_sha, snap_id) = perform_atomic_write(
@@ -514,7 +529,17 @@ fn dispatch_tool(
             let diff_sha = sha256_hex(&bytes);
             let mut approved = env_tier == EnvTier::Dev;
             if let Some(appr_id) = args.get("approval_id") {
-                broker.consume(appr_id, host, &rec.remote_path, &diff_sha, unix_now_secs())?;
+                consume_persisted_ticket(
+                    &state_dir(workspace),
+                    appr_id,
+                    host,
+                    &rec.remote_path,
+                    &diff_sha,
+                    unix_now_secs(),
+                )
+                .or_else(|_| {
+                    broker.consume(appr_id, host, &rec.remote_path, &diff_sha, unix_now_secs())
+                })?;
                 approved = true;
             }
             let (_pre, post_sha, _) = perform_atomic_write(
@@ -565,7 +590,15 @@ fn dispatch_tool(
                     )
                 })?;
                 let action_hash = sha256_hex(format!("{action}:{unit}").as_bytes());
-                broker.consume(appr_id, host, unit, &action_hash, unix_now_secs())?;
+                consume_persisted_ticket(
+                    &state_dir(workspace),
+                    appr_id,
+                    host,
+                    unit,
+                    &action_hash,
+                    unix_now_secs(),
+                )
+                .or_else(|_| broker.consume(appr_id, host, unit, &action_hash, unix_now_secs()))?;
             }
             run_remote_wrapped(host, "service_action", nonce, &remote_cmd)
         }

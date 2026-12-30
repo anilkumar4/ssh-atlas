@@ -113,16 +113,40 @@ pub fn read_tail_entries(
     Ok(filtered[start..].to_vec())
 }
 
-/// Returns all audit entries with ISO-8601 timestamp `>= since_iso`.
+/// Resolves a `--since` filter accepting either ISO-8601 UTC (`2026-12-30T00:00:00Z`)
+/// or relative durations (`30m`, `24h`, `7d`).
+#[must_use]
+pub fn resolve_since_timestamp(raw: &str, now_secs: u64) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let multiplier = if let Some(num) = trimmed.strip_suffix('m') {
+        num.parse::<u64>().ok().map(|n| n.saturating_mul(60))
+    } else if let Some(num) = trimmed.strip_suffix('h') {
+        num.parse::<u64>().ok().map(|n| n.saturating_mul(3600))
+    } else if let Some(num) = trimmed.strip_suffix('d') {
+        num.parse::<u64>().ok().map(|n| n.saturating_mul(86_400))
+    } else {
+        None
+    };
+    if let Some(delta) = multiplier {
+        return ssh_atlas_core::unix_secs_to_iso8601(now_secs.saturating_sub(delta));
+    }
+    trimmed.to_string()
+}
+
+/// Returns all audit entries with ISO-8601 timestamp `>= since_iso` (supports `30m`, `24h`, `7d`).
 ///
 /// # Errors
 /// Returns [`AtlasError`] if the ledger file is unreadable or tampered.
 pub fn export_entries_since(path: &Path, since_iso: &str) -> Result<Vec<AuditEntry>, AtlasError> {
+    let cutoff = resolve_since_timestamp(since_iso, ssh_atlas_core::unix_now_secs());
     let ledger = load_ledger_file(path)?;
     Ok(ledger
         .entries()
         .iter()
-        .filter(|e| e.ts.as_str() >= since_iso)
+        .filter(|e| e.ts.as_str() >= cutoff.as_str())
         .cloned()
         .collect())
 }
@@ -150,6 +174,17 @@ impl LockGuard {
                     if err.kind() == std::io::ErrorKind::AlreadyExists
                         || err.kind() == std::io::ErrorKind::PermissionDenied =>
                 {
+                    // Recover stale lock files left behind by a SIGKILL crash (> 10 seconds old).
+                    if err.kind() == std::io::ErrorKind::AlreadyExists
+                        && let Ok(meta) = fs::metadata(&lock_path)
+                        && let Ok(modified) = meta.modified()
+                        && modified
+                            .elapsed()
+                            .is_ok_and(|d| d > Duration::from_secs(10))
+                    {
+                        let _ = fs::remove_file(&lock_path);
+                        continue;
+                    }
                     // On Windows, opening a lock file in delete-pending state yields PermissionDenied.
                     if attempt == 199 {
                         return Err(AtlasError::new(
@@ -208,7 +243,7 @@ fn read_last_entry(path: &Path) -> Result<Option<AuditEntry>, AtlasError> {
     if len == 0 {
         return Ok(None);
     }
-    // Read trailing 16 KiB window (grow to whole file if last line exceeds window).
+    // Read trailing 16 KiB window; if last line was truncated by the window, fall back to full load.
     let read_len = len.min(16 * 1024);
     file.seek(SeekFrom::Start(len - read_len)).map_err(|err| {
         AtlasError::new(
@@ -228,7 +263,14 @@ fn read_last_entry(path: &Path) -> Result<Option<AuditEntry>, AtlasError> {
     let Some(last_line) = cleaned.lines().rev().find(|l| !l.trim().is_empty()) else {
         return Ok(None);
     };
-    let entry = parse_entry_jsonl(last_line.trim())?;
+    let entry = if let Ok(parsed) = parse_entry_jsonl(last_line.trim()) {
+        parsed
+    } else if read_len < len {
+        let full = load_ledger_file(path)?;
+        return Ok(full.entries().last().cloned());
+    } else {
+        parse_entry_jsonl(last_line.trim())?
+    };
     if entry.entry_hash != entry.compute_hash() {
         return Err(corrupt(format!(
             "audit tail entry_hash tampered at seq {}",
@@ -407,6 +449,19 @@ mod tests {
         let exported = export_entries_since(&path, "2026-12-30T12:00:01Z").expect("export");
         assert_eq!(exported.len(), 1);
         assert_eq!(exported[0].seq, 1);
+
+        assert_eq!(
+            resolve_since_timestamp("24h", 1_767_139_200),
+            "2025-12-30T00:00:00Z"
+        );
+        assert_eq!(
+            resolve_since_timestamp("30m", 1_767_139_200),
+            "2025-12-30T23:30:00Z"
+        );
+        assert_eq!(
+            resolve_since_timestamp("7d", 1_767_139_200),
+            "2025-12-24T00:00:00Z"
+        );
 
         // Tamper 1 field on disk.
         let tampered = fs::read_to_string(&path)

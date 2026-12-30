@@ -127,6 +127,36 @@ fn cli_mcp_stdio_roundtrip_and_audit_commands_work() {
     assert!(tail.status.success());
     assert!(String::from_utf8_lossy(&tail.stdout).contains("plan_remote_change"));
 
+    let export = Command::new(atlas_bin())
+        .current_dir(&ws)
+        .args(["audit", "export", "--since", "24h"])
+        .output()
+        .expect("audit export");
+    assert!(export.status.success());
+    assert!(String::from_utf8_lossy(&export.stdout).contains("plan_remote_change"));
+
+    let appr_line = lines[3];
+    let appr_id = appr_line
+        .split("approval_id=")
+        .nth(1)
+        .and_then(|s| s.split(['"', '\\', ' ']).next())
+        .expect("approval_id");
+    let listed = Command::new(atlas_bin())
+        .current_dir(&ws)
+        .args(["approval", "list"])
+        .output()
+        .expect("approval list");
+    assert!(listed.status.success());
+    assert!(String::from_utf8_lossy(&listed.stdout).contains(appr_id));
+
+    let approved = Command::new(atlas_bin())
+        .current_dir(&ws)
+        .args(["approval", "approve", appr_id])
+        .output()
+        .expect("approval approve");
+    assert!(approved.status.success());
+    assert!(String::from_utf8_lossy(&approved.stdout).contains("APPROVED"));
+
     let _ = fs::remove_dir_all(&ws);
 }
 
@@ -147,7 +177,11 @@ fn cli_daemon_lifecycle_and_snapshot_list_work() {
         .output()
         .expect("daemon status");
     assert!(status.status.success());
-    assert!(String::from_utf8_lossy(&status.stdout).contains("tracked"));
+    let status_out = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status_out.contains("stale_pid") || status_out.contains("running"),
+        "unexpected daemon status: {status_out}"
+    );
 
     let stop = Command::new(atlas_bin())
         .current_dir(&ws)

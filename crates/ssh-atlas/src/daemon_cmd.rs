@@ -1,8 +1,8 @@
 //! Local IPC daemon lifecycle & Unix domain socket listener
 //! (`ADR-004`, `SEC-008`, `REQ-001`, `07_ops_runbook_and_slo.md`).
 //!
-//! Runs zero-TCP local IPC strictly inside user-owned `0700` state directories
-//! (`0600` Unix socket on Linux/macOS; Win32 Named Pipe endpoint tracking on Windows).
+//! Runs zero-TCP, zero-external-crate local IPC strictly inside user-owned `0700`
+//! state directories (`0600` Unix socket on Linux/macOS; PID/endpoint tracking on Windows).
 
 use ssh_atlas_core::{ATLAS_VERSION, AtlasError, ErrorCode, PROTOCOL_VERSION, utc_now_iso8601};
 use ssh_atlas_ipc::{IpcHeader, default_ipc_endpoint, validate_frame};
@@ -33,6 +33,40 @@ fn current_endpoint() -> String {
     default_ipc_endpoint(&user, home.as_deref())
 }
 
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
+            || std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .output()
+                .is_ok_and(|o| o.status.success())
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .is_ok_and(|o| {
+                let txt = String::from_utf8_lossy(&o.stdout);
+                txt.contains(&pid.to_string()) && !txt.contains("No tasks")
+            })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
+}
+
+fn extract_pid(meta: &str) -> Option<u32> {
+    meta.lines()
+        .find_map(|line| line.strip_prefix("pid="))
+        .and_then(|s| s.trim().parse().ok())
+}
+
 /// Dispatches `ssh-atlas daemon [start|status|restart|stop]`.
 ///
 /// # Errors
@@ -44,8 +78,10 @@ pub fn cmd_daemon(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
             let pid_path = pid_file_path(workspace);
             let ep = current_endpoint();
             if let Ok(raw) = fs::read_to_string(&pid_path) {
+                let alive = extract_pid(&raw).is_some_and(is_pid_alive);
+                let state = if alive { "running" } else { "stale_pid" };
                 println!(
-                    "ssh-atlasd status: tracked (endpoint={ep}, version={ATLAS_VERSION}, protocol={PROTOCOL_VERSION})\n{}",
+                    "ssh-atlasd status: {state} (endpoint={ep}, version={ATLAS_VERSION}, protocol={PROTOCOL_VERSION})\n{}",
                     raw.trim()
                 );
             } else {
@@ -123,7 +159,7 @@ fn start_daemon(workspace: &Path, oneshot: bool) -> Result<(), AtlasError> {
     {
         println!(
             "ssh-atlasd registered: endpoint={ep} pid={pid} protocol={PROTOCOL_VERSION}\n\
-             (note: zero-dep Windows build uses direct OpenSSH stdio + MCP stdio transport; enable tokio named_pipe for persistent Win32 pipe server)"
+             (zero-external-crate Windows build uses direct OpenSSH stdio + MCP stdio transport)"
         );
         Ok(())
     }
@@ -135,9 +171,34 @@ fn start_daemon(workspace: &Path, oneshot: bool) -> Result<(), AtlasError> {
 }
 
 #[cfg(unix)]
+fn read_bounded_line<R: std::io::BufRead>(
+    reader: &mut R,
+    limit: usize,
+) -> Option<Result<String, ()>> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    let max_read = (limit as u64).saturating_add(1);
+    let mut limited = reader.take(max_read);
+    match limited.read_until(b'\n', &mut buf) {
+        Ok(0) => None,
+        Ok(_) => {
+            if buf.len() > limit {
+                Some(Err(()))
+            } else {
+                while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                    buf.pop();
+                }
+                Some(Ok(String::from_utf8_lossy(&buf).into_owned()))
+            }
+        }
+        Err(_) => None,
+    }
+}
+
+#[cfg(unix)]
 fn run_unix_socket_daemon(sock_path: &Path, pid_path: &Path) -> Result<(), AtlasError> {
     use ssh_atlas_mcp::protocol::{extract_json_id, extract_json_string, json_escape};
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufReader, Write};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
 
@@ -177,16 +238,15 @@ fn run_unix_socket_daemon(sock_path: &Path, pid_path: &Path) -> Result<(), Atlas
             Err(_) => continue,
         };
         std::thread::spawn(move || {
-            let reader = BufReader::new(stream);
-            for line_res in reader.lines() {
-                let Ok(line) = line_res else { break };
-                if line.len() > ssh_atlas_ipc::MAX_FRAME_BYTES {
+            let mut reader = BufReader::new(stream);
+            while let Some(res) = read_bounded_line(&mut reader, ssh_atlas_ipc::MAX_FRAME_BYTES) {
+                let Ok(line) = res else {
                     let _ = writeln!(
                         writer,
                         r#"{{"jsonrpc":"2.0","id":null,"error":{{"code":-32600,"message":"frame too large"}}}}"#
                     );
                     break;
-                }
+                };
                 let method = extract_json_string(&line, "method").unwrap_or_default();
                 let id = extract_json_id(&line).unwrap_or_else(|| "null".to_string());
                 let hdr = IpcHeader {
@@ -236,8 +296,15 @@ mod tests {
         assert!(cmd_daemon(&["status".to_string()], &ws).is_ok());
         assert!(cmd_daemon(&["start".to_string(), "--oneshot".to_string()], &ws).is_ok());
         assert!(pid_file_path(&ws).exists());
+        assert!(cmd_daemon(&["status".to_string()], &ws).is_ok());
         assert!(cmd_daemon(&["stop".to_string()], &ws).is_ok());
         assert!(!pid_file_path(&ws).exists());
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn extracts_pid_from_meta() {
+        assert_eq!(extract_pid("pid=12345\nversion=0.5.0\n"), Some(12345));
+        assert_eq!(extract_pid("invalid"), None);
     }
 }

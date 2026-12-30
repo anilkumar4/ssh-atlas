@@ -213,12 +213,17 @@ impl JsonParser<'_> {
         }
         if self.bytes.get(self.pos) == Some(&b'.') {
             self.pos += 1;
+            let mut frac_digits = false;
             while let Some(&b) = self.bytes.get(self.pos) {
                 if b.is_ascii_digit() {
+                    frac_digits = true;
                     self.pos += 1;
                 } else {
                     break;
                 }
+            }
+            if !frac_digits {
+                return None;
             }
         }
         if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
@@ -226,12 +231,17 @@ impl JsonParser<'_> {
             if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
                 self.pos += 1;
             }
+            let mut exp_digits = false;
             while let Some(&b) = self.bytes.get(self.pos) {
                 if b.is_ascii_digit() {
+                    exp_digits = true;
                     self.pos += 1;
                 } else {
                     break;
                 }
+            }
+            if !exp_digits {
+                return None;
             }
         }
         Some(self.input[start..self.pos].to_string())
@@ -381,7 +391,7 @@ pub fn build_tools_list_response(id_literal: &str) -> String {
                 r#"{"type":"object","properties":{"host":{"type":"string"},"snapshot_id":{"type":"string"}},"required":["host"]}"#
             }
             "rollback_remote_snapshot" => {
-                r#"{"type":"object","properties":{"host":{"type":"string"},"snapshot_id":{"type":"string"}},"required":["host","snapshot_id"]}"#
+                r#"{"type":"object","properties":{"host":{"type":"string"},"snapshot_id":{"type":"string"},"approval_id":{"type":"string"}},"required":["host","snapshot_id"]}"#
             }
             "service_status" => {
                 r#"{"type":"object","properties":{"host":{"type":"string"},"unit":{"type":"string"}},"required":["host"]}"#
@@ -475,6 +485,9 @@ mod tests {
         assert!(parse_json(&list).is_some(), "tools/list must be valid JSON");
         assert!(list.contains("\"expected_sha256\""));
         assert!(list.contains("\"snapshot_id\""));
+        assert!(list.contains("\"approval_id\""));
         assert!(list.contains("\"runtime\""));
+        assert!(parse_json("1.").is_none(), "trailing decimal rejected");
+        assert!(parse_json("1e").is_none(), "empty exponent rejected");
     }
 }

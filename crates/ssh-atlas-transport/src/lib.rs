@@ -3,7 +3,7 @@
 //!
 //! This crate defines the transport-agnostic session contract so upper layers
 //! (`ssh-atlas-probe`, `ssh-atlas-mcp`, IDE adapters) stay decoupled from whether
-//! a connection uses pooled native `russh` channels or the OpenSSH stdio bridge.
+//! a connection uses direct SSH transport or the OpenSSH stdio bridge.
 
 pub mod runner;
 

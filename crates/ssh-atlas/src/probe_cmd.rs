@@ -205,36 +205,47 @@ pub(crate) fn perform_atomic_write(
         path.to_string(),
     ];
     let existing_res = run_openssh_command_raw(host, &existing_cmd, MAX_RAW_EDIT_BYTES)?;
-    if existing_res.exit_code == 0 && !existing_res.truncated && !existing_res.stdout.is_empty() {
-        pre_sha = sha256_hex(&existing_res.stdout);
-        if let Some(exp) = expected_sha {
-            let norm_exp = exp.strip_prefix("sha256:").unwrap_or(exp);
-            if !pre_sha.eq_ignore_ascii_case(norm_exp) {
-                record_audit(
-                    workspace,
-                    caller,
-                    host,
-                    path,
-                    "DRIFT_CONFLICT",
-                    &pre_sha,
-                    "",
-                );
-                return Err(AtlasError::new(
-                    ErrorCode::DriftConflict,
-                    format!(
-                        "remote file changed out-of-band (expected {norm_exp}, found {pre_sha})"
-                    ),
-                ));
+    if existing_res.exit_code == 0 && !existing_res.truncated {
+        let remote_exists_cmd = vec![
+            "/bin/sh".to_string(),
+            "-c".to_string(),
+            "test -f \"$1\"".to_string(),
+            "_".to_string(),
+            path.to_string(),
+        ];
+        if !existing_res.stdout.is_empty()
+            || run_openssh_command(host, &remote_exists_cmd).is_ok_and(|r| r.exit_code == 0)
+        {
+            pre_sha = sha256_hex(&existing_res.stdout);
+            if let Some(exp) = expected_sha {
+                let norm_exp = exp.strip_prefix("sha256:").unwrap_or(exp);
+                if !pre_sha.eq_ignore_ascii_case(norm_exp) {
+                    record_audit(
+                        workspace,
+                        caller,
+                        host,
+                        path,
+                        "DRIFT_CONFLICT",
+                        &pre_sha,
+                        "",
+                    );
+                    return Err(AtlasError::new(
+                        ErrorCode::DriftConflict,
+                        format!(
+                            "remote file changed out-of-band (expected {norm_exp}, found {pre_sha})"
+                        ),
+                    ));
+                }
             }
-        }
-        if let Ok(rec) = persist_snapshot(
-            &state_dir(workspace),
-            host,
-            path,
-            &existing_res.stdout,
-            &utc_now_iso8601(),
-        ) {
-            snapshot_id = Some(rec.snapshot_id);
+            if let Ok(rec) = persist_snapshot(
+                &state_dir(workspace),
+                host,
+                path,
+                &existing_res.stdout,
+                &utc_now_iso8601(),
+            ) {
+                snapshot_id = Some(rec.snapshot_id);
+            }
         }
     } else if let Some(exp) = expected_sha {
         // Fallback checksum probe when file exceeds inline snapshot cap.
@@ -385,6 +396,27 @@ pub(crate) fn perform_atomic_write(
             if run_openssh_command(host, &arm_argv).is_ok_and(|r| r.exit_code == 0) {
                 armed_marker = Some(marker_tmp);
                 armed_backup = Some(backup_tmp);
+            } else {
+                let cleanup = if use_sudo {
+                    vec![
+                        "sudo".to_string(),
+                        "-n".to_string(),
+                        "rm".to_string(),
+                        "-f".to_string(),
+                        "--".to_string(),
+                        marker_tmp,
+                        backup_tmp,
+                    ]
+                } else {
+                    vec![
+                        "rm".to_string(),
+                        "-f".to_string(),
+                        "--".to_string(),
+                        marker_tmp,
+                        backup_tmp,
+                    ]
+                };
+                let _ = run_openssh_command(host, &cleanup);
             }
         }
         DeadManSwitch::arm(

@@ -2,7 +2,7 @@
 
 > **Owner Persona:** `aisdlc-architect-outcome-lead`  
 > **Mode:** `greenfield`  
-> **Status:** Gate A **APPROVED** (2026-12-30) — `ADR-001` Locked to **Rust (`russh` + `tokio`)**  
+> **Status:** Gate A **APPROVED** (2026-12-30) — Active `v0.5.0` Core Locked to **Zero-External-Crate Rust (`std`-only)** *(external `russh`/`tokio` crates deferred; see `AGENTS.md`)*
 > **Linked Docs:** [`01_prd_and_backlog.md`](01_prd_and_backlog.md) · [`05_security_and_compliance.md`](05_security_and_compliance.md)
 
 ---

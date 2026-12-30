@@ -8,13 +8,8 @@
 ---
 
 ## 1. Test Environment Strategy
-- **Deterministic Docker SSH Matrix (`test/testbed/`):**
-  1. `ubuntu-24-systemd`: Ubuntu 24.04 + OpenSSH 9.9+/PQC + `nginx` + sample `systemd` units + rootless `podman`/`docker`.
-  2. `alpine-musl`: Alpine Linux (`musl`, BusyBox, OpenRC, no `systemctl`, no `bash`).
-  3. `legacy-glibc`: Older enterprise Linux baseline simulating `glibc < 2.28` incompatibility for `vscode-server`.
-  4. `hardened-bastion`: `AllowTcpForwarding no`, `noexec` `/home`, non-root user with scoped `sudo`.
-  5. `proxyjump-chain`: Multi-hop bastion → air-gapped internal target (no egress).
-  6. `fleet-nodes` (`web-01..web-03`): 3-node drift & canary rollout targets.
+- **Zero-External-Crate Automated Suite (Default):** Rust unit tests + CLI/MCP integration tests (`crates/ssh-atlas/tests/cli_integration.rs`) + `SLO-004` secret-redaction recall corpus + cross-process audit lock concurrency tests + VS Code adapter `node --test` unit tests.
+- **Deferred Remote OS Matrix (Optional Future CI):** No Docker testbed is maintained in-repo at this time; cross-platform host/OS verification covers `ubuntu-latest`, `windows-latest`, and `macos-latest` in `.github/workflows/ci.yml`.
 
 ---
 

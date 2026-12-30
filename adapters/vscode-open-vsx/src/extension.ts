@@ -98,6 +98,17 @@ class AtlasRemoteFs implements vscode.FileSystemProvider {
     const remotePath = uri.path || "/";
     const args = ["probe", "write", host, remotePath];
     if (uri.query.includes("sudo=1")) args.push("--sudo");
+    if (requiresProdConfirmation(host)) {
+      const confirm = await vscode.window.showWarningMessage(
+        `Save remote change to '${host}:${remotePath}'? (Preflight + snapshot enabled)`,
+        { modal: true },
+        "Save",
+      );
+      if (confirm !== "Save") {
+        throw vscode.FileSystemError.NoPermissions("Remote save cancelled");
+      }
+      args.push("--approve-prod");
+    }
     const expected = this.baselineHashes.get(uri.toString());
     if (expected) args.push("--expected-sha256", expected);
     const res = await runAtlas(args, wsPath(), content);

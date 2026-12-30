@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// Resolved transport hint inferred from an OpenSSH host block (`ADR-003`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportHint {
-    /// Use pooled native `russh` multiplexing (`ADR-003`).
+    /// Use standard direct SSH transport (`ADR-003`).
     NativeMux,
     /// Delegate to system OpenSSH stdio bridge (`ProxyCommand`, `Match exec`, zero-trust CLI).
     OpenSshStdio,
@@ -61,7 +61,7 @@ impl HostEntry {
         }
     }
 
-    /// Infers whether this host should use native `russh` multiplexing or OpenSSH stdio bridge.
+    /// Infers whether this host should use direct SSH transport or OpenSSH stdio bridge.
     #[must_use]
     pub fn recommended_transport(&self) -> TransportHint {
         if self.proxy_command.is_some() || self.has_match_exec {

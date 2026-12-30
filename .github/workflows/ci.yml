@@ -51,9 +51,13 @@ jobs:
               --exclude='*.md' --exclude='*.lock' crates/ adapters/ .ssh-atlas/ scripts/ \
               | grep -v 'ssh-atlas-redact' | grep -v 'run_qa_checks.ps1'
           fi
-      - run: cargo install cargo-audit cargo-deny --locked
-      - run: cargo audit
-      - run: cargo deny check licenses advisories
+      - name: Rust supply-chain check (zero external crates)
+        run: |
+          if grep -q '^source = ' Cargo.lock; then
+            echo "FAIL: external crate detected in Cargo.lock"
+            exit 1
+          fi
+          echo "PASS: 0 external Rust crates in Cargo.lock (cargo-audit/cargo-deny surface is empty)"
 
   vscode-adapter:
     name: VS Code / Open VSX adapter typecheck, test & bundle

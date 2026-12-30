@@ -1,19 +1,19 @@
 # Infrastructure & CI/CD Blueprint (`06_infra_and_cicd.md`)
 
 > **Owner Persona:** `aisdlc-infra-engineer`  
-> **Mode:** `greenfield` (Blueprint for Build & Release Automation)  
-> **Status:** Draft Blueprint  
+> **Mode:** `brownfield_verified` (Zero-External-Crate Core + GitHub Actions CI/Release)  
+> **Status:** Active (`v0.5.0`)  
 > **Linked Docs:** [`02_architecture_and_adrs.md`](02_architecture_and_adrs.md) · [`05_security_and_compliance.md`](05_security_and_compliance.md)
 
 ---
 
 ## 1. Environments, Build Targets & Packaging (`INFRA-*`)
 
-> **Cost Advantage:** Because `ssh-atlas` is a **100% local-first desktop daemon + IDE extension**, **runtime cloud hosting cost is $0/month** (no backend server fleet, no relay SaaS)! Only CI/CD + code-signing + optional future Team Sync SaaS incur cost.
+> **Cost Advantage:** Because `ssh-atlas` is a **100% local-first CLI/daemon + IDE extension** with **0 external Rust crates**, **runtime cloud hosting cost is $0/month**.
 
 | ID | Env | Resource / Service | Sizing | HA / Backup | Est. Cost Note |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| INFRA-001 | Local / Test | Docker Compose SSH Matrix (`ubuntu-24-systemd`, `alpine-musl`, `legacy-glibc`, `hardened-bastion`, `proxyjump-chain`, `fleet-nodes`) | 4 vCPU, 4 GB RAM ephemeral runner | Ephemeral deterministic containers | $0 (GitHub-hosted OSS runners) |
+| INFRA-001 | Local / CI | Zero-external-crate unit + CLI/MCP integration + adapter `node --test` suite (Docker testbed deferred) | Standard GitHub-hosted runners | Deterministic ephemeral temp dirs | $0 (GitHub-hosted OSS runners) |
 | INFRA-002 | CI Matrix | Cross-platform static Rust builds (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`) | Standard GitHub Actions runners | Reproducible tags + artifacts | $0 OSS / ~$10–$30/mo private |
 | INFRA-003 | Release / Supply Chain | Artifact signing (`cosign` / Sigstore, macOS Developer ID notarization, Windows Authenticode), SHA-256 checksums, CycloneDX SBOM | OIDC keyless signing + HSM/cloud signing cert | Immutable GitHub Release tags | $0 (OSS Sigstore) or ~$25–$60/mo (Apple + Win signing certs amortized) |
 | INFRA-004 | Distribution | Verified publisher namespaces on VS Code Marketplace, Open VSX, JetBrains Marketplace, Homebrew tap, Winget, Scoop, `cargo install` | Managed registries (`SEC-009`) | Redundant mirrored GitHub Release assets | $0 |

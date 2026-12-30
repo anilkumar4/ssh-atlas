@@ -5,6 +5,7 @@ mod extras_cmd;
 mod mcp_runtime;
 mod probe_cmd;
 
+use ssh_atlas_approval::{decide_persisted_ticket, list_persisted_tickets};
 use ssh_atlas_audit::AuditLedger;
 use ssh_atlas_audit::persist::{export_entries_since, read_tail_entries, verify_jsonl_file};
 use ssh_atlas_contract::load_policy_with_extends;
@@ -74,6 +75,7 @@ fn print_help() {
     println!("  contract [check <path>]   Validate .ssh-atlas/*.yaml contracts (with extends)");
     println!("  preflight detect <path>   Inspect validator & dead-man's switch rule");
     println!("  audit [selftest|verify|tail|export] Inspect/verify hash-chained audit ledger");
+    println!("  approval [list|approve|reject] Manage persisted HITL approval tickets");
     println!("  snapshot [list|show <id>] Inspect content-addressed local rollback snapshots");
     println!("  redact-selftest           Verify secret redaction & IPI wrapper");
     println!("  fleet diff <host=sha>...  Compare config drift across host groups");
@@ -414,6 +416,56 @@ fn cmd_audit(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
     }
 }
 
+fn cmd_approval(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
+    let state = workspace.join(".ssh-atlas").join(".state");
+    let sub = rest.first().map_or("list", String::as_str);
+    match sub {
+        "list" => {
+            let tickets = list_persisted_tickets(&state)?;
+            if tickets.is_empty() {
+                println!("no approval tickets recorded yet");
+                return Ok(());
+            }
+            for t in tickets {
+                println!(
+                    "{} state={:?} host={} target={} diff_sha256={} expires_at_sec={}",
+                    t.approval_id, t.state, t.host, t.target, t.diff_sha256, t.expires_at_sec
+                );
+            }
+            Ok(())
+        }
+        "approve" | "reject" => {
+            let id = rest.get(1).ok_or_else(|| {
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    format!("usage: ssh-atlas approval {sub} <approval_id>"),
+                )
+            })?;
+            let approve = sub == "approve";
+            let ticket = decide_persisted_ticket(
+                &state,
+                id,
+                "human_cli",
+                approve,
+                ssh_atlas_core::unix_now_secs(),
+            )?;
+            println!(
+                "{} {} host={} target={} diff_sha256={}",
+                if approve { "APPROVED" } else { "REJECTED" },
+                ticket.approval_id,
+                ticket.host,
+                ticket.target,
+                ticket.diff_sha256
+            );
+            Ok(())
+        }
+        other => Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("unknown approval subcommand '{other}' (expected list | approve | reject)"),
+        )),
+    }
+}
+
 fn cmd_snapshot(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
     let state = workspace.join(".ssh-atlas").join(".state");
     let sub = rest.first().map_or("list", String::as_str);
@@ -592,6 +644,7 @@ fn run(args: &[String]) -> Result<(), AtlasError> {
         "mcp" => cmd_mcp(rest)?,
         "preflight" => cmd_preflight(rest)?,
         "audit" => cmd_audit(rest, &ws)?,
+        "approval" => cmd_approval(rest, &ws)?,
         "snapshot" => cmd_snapshot(rest, &ws)?,
         "fleet" => cmd_fleet(rest)?,
         "forward" => extras_cmd::cmd_forward(rest)?,
