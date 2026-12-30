@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — 2026-12-30
+- Fixed subprocess pipe deadlock (concurrent stdin/stdout/stderr threads), raw-byte `read-raw` (2 MiB cap), and `vscode.Uri.from()` for remote paths with spaces/`#`/`?`/`%`.
+- Enforced fail-closed `.ssh-atlas/policy.yaml` validation on ALL MCP tools, `RequireGate` approval checks on `probe write`, fixed `--sudo` staging in root-owned directories, SELinux context preservation, and dead-man's switch arm/disarm on lockout-sensitive files.
+- Implemented all 18 typed MCP tools with structural RFC 8259 JSON-RPC 2.0 parser, accurate JSON Schemas, single-use diff-hash-bound `ApprovalBroker`, persisted content-addressed snapshots (`snapshot list|show`, `probe rollback`), and LCS unified diffs.
+- Added cross-process locked O(1) tail-seek audit ledger, `\uXXXX` escape round-trip fix, `audit tail|export`, and local zero-TCP IPC daemon (`daemon start|status|restart|stop`).
+- Expanded secret redaction (`ASIA*`, `gho_`/`ghu_`/`ghs_`/`ghr_`, `xoxp-`/`xoxa-`/`xoxr-`/`xoxs-`, `npm_`, `pypi-`, URL credentials, YAML/JSON secrets, case-insensitive delimiter neutralization) + `SLO-004` recall corpus test.
+- Fixed OpenSSH `Include` expansion, `Host *` inheritance, `Match exec` scoping, `.ssh-atlas/policy.yaml` `/etc/sudoers.d/**`, and `apachectl -t` preflight validator.
+- Added `node --test` unit tests, Rust CLI/MCP integration tests, real Docker SSH E2E testbed (`test/testbed/`), and GitHub Actions release workflow.
+
 ## 0.4.0 — 2026-12-30
 - OS-adaptive `units` & `ports` probes (Linux `systemd`/`ss`, Alpine `OpenRC`/`netstat`, macOS `launchctl`/`lsof`, Windows `Get-Service`/`Get-NetTCPConnection`).
 - GUI Local Port Forwarding Manager (Start, Stop, Open in Browser).

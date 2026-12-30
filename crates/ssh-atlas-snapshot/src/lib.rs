@@ -1,10 +1,12 @@
 //! Content-addressed SHA-256 baseline snapshots, optimistic concurrency checks,
-//! unified diff generation, and atomic rollback verification
+//! LCS unified diff generation, disk persistence, and atomic rollback verification
 //! (`TASK-005`, `REQ-005`, `TC-09`, `TC-10`).
 
 use ssh_atlas_audit::sha256_hex;
 use ssh_atlas_core::{AtlasError, ErrorCode};
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 
 /// Remote file ownership, permission mode, and optional `SELinux` context preserved on swap (`REQ-007`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +24,7 @@ pub struct FileMetadata {
 /// Captured immutable snapshot record for one remote file version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotRecord {
-    /// Stable snapshot identifier (`snap_<seq>`).
+    /// Stable snapshot identifier (`snap_<seq>` or `snap_<unix>_<seq>`).
     pub snapshot_id: String,
     /// Remote host alias.
     pub host: String,
@@ -36,7 +38,7 @@ pub struct SnapshotRecord {
     pub captured_at: String,
 }
 
-/// In-memory content-addressed snapshot store (persisted locally in daemon mode).
+/// In-memory content-addressed snapshot store with optional disk persistence.
 #[derive(Debug, Default, Clone)]
 pub struct SnapshotStore {
     blobs: BTreeMap<String, Vec<u8>>,
@@ -110,6 +112,135 @@ impl SnapshotStore {
     }
 }
 
+/// Persists a single content-addressed snapshot under `state_dir/snapshots/`.
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] on filesystem error.
+pub fn persist_snapshot(
+    state_dir: &Path,
+    host: &str,
+    remote_path: &str,
+    content: &[u8],
+    captured_at: &str,
+) -> Result<SnapshotRecord, AtlasError> {
+    let snap_dir = state_dir.join("snapshots");
+    let blob_dir = snap_dir.join("blobs");
+    fs::create_dir_all(&blob_dir).map_err(|err| {
+        AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "unable to create snapshot dir '{}': {err}",
+                blob_dir.display()
+            ),
+        )
+    })?;
+    let sha = sha256_hex(content);
+    let blob_path = blob_dir.join(&sha);
+    if !blob_path.exists() {
+        fs::write(&blob_path, content).map_err(|err| {
+            AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!("unable to write snapshot blob: {err}"),
+            )
+        })?;
+    }
+    let snapshot_id = format!("snap_{}", &sha[..12]);
+    let meta_path = snap_dir.join(format!("{snapshot_id}.meta"));
+    let meta = format!(
+        "snapshot_id={snapshot_id}\nhost={host}\nremote_path={remote_path}\nsha256={sha}\ncaptured_at={captured_at}\n"
+    );
+    fs::write(&meta_path, meta).map_err(|err| {
+        AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("unable to write snapshot meta: {err}"),
+        )
+    })?;
+    Ok(SnapshotRecord {
+        snapshot_id,
+        host: host.to_string(),
+        remote_path: remote_path.to_string(),
+        sha256: sha,
+        metadata: FileMetadata {
+            uid: 0,
+            gid: 0,
+            mode: "0644".to_string(),
+            selinux_context: None,
+        },
+        captured_at: captured_at.to_string(),
+    })
+}
+
+/// Loads a persisted snapshot and verifies its SHA-256 blob integrity (`snapshot show`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if missing or [`ErrorCode::ContractViolation`] if corrupt.
+pub fn load_persisted_snapshot(
+    state_dir: &Path,
+    snapshot_id: &str,
+) -> Result<(SnapshotRecord, Vec<u8>), AtlasError> {
+    if !snapshot_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        || snapshot_id.is_empty()
+    {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("invalid snapshot id '{snapshot_id}'"),
+        ));
+    }
+    let snap_dir = state_dir.join("snapshots");
+    let meta_path = snap_dir.join(format!("{snapshot_id}.meta"));
+    let meta_raw = fs::read_to_string(&meta_path).map_err(|err| {
+        AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("snapshot '{snapshot_id}' not found: {err}"),
+        )
+    })?;
+    let mut host = String::new();
+    let mut remote_path = String::new();
+    let mut sha256 = String::new();
+    let mut captured_at = String::new();
+    for line in meta_raw.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            match k {
+                "host" => host = v.to_string(),
+                "remote_path" => remote_path = v.to_string(),
+                "sha256" => sha256 = v.to_string(),
+                "captured_at" => captured_at = v.to_string(),
+                _ => {}
+            }
+        }
+    }
+    let blob = fs::read(snap_dir.join("blobs").join(&sha256)).map_err(|err| {
+        AtlasError::new(
+            ErrorCode::ContractViolation,
+            format!("snapshot blob missing for '{snapshot_id}': {err}"),
+        )
+    })?;
+    if sha256_hex(&blob) != sha256 {
+        return Err(AtlasError::new(
+            ErrorCode::ContractViolation,
+            format!("snapshot '{snapshot_id}' blob integrity check failed"),
+        ));
+    }
+    Ok((
+        SnapshotRecord {
+            snapshot_id: snapshot_id.to_string(),
+            host,
+            remote_path,
+            sha256,
+            metadata: FileMetadata {
+                uid: 0,
+                gid: 0,
+                mode: "0644".to_string(),
+                selinux_context: None,
+            },
+            captured_at,
+        },
+        blob,
+    ))
+}
+
 /// Enforces optimistic concurrency check before overwriting a remote file (`TC-09`).
 ///
 /// # Errors
@@ -130,7 +261,9 @@ pub fn check_optimistic_lock(
     Ok(())
 }
 
-/// Generates a compact deterministic line diff between `before` and `after`.
+/// Generates a crisp LCS-based unified diff between `before` and `after`.
+///
+/// Falls back to a linear line-by-index diff only for huge inputs (`> 500 x 500`) to bound memory.
 #[must_use]
 pub fn unified_diff(remote_path: &str, before: &str, after: &str) -> String {
     if before == after {
@@ -138,34 +271,75 @@ pub fn unified_diff(remote_path: &str, before: &str, after: &str) -> String {
     }
     let old_lines: Vec<&str> = before.lines().collect();
     let new_lines: Vec<&str> = after.lines().collect();
-    let max_len = old_lines.len().max(new_lines.len());
     let mut out = format!("--- a{remote_path}\n+++ b{remote_path}\n");
-    for i in 0..max_len {
-        match (old_lines.get(i), new_lines.get(i)) {
-            (Some(a), Some(b)) if a == b => {
-                out.push(' ');
-                out.push_str(a);
-                out.push('\n');
+
+    let n = old_lines.len();
+    let m = new_lines.len();
+    if n.saturating_mul(m) > 250_000 {
+        let max_len = n.max(m);
+        for i in 0..max_len {
+            match (old_lines.get(i), new_lines.get(i)) {
+                (Some(a), Some(b)) if a == b => {
+                    out.push(' ');
+                    out.push_str(a);
+                    out.push('\n');
+                }
+                (Some(a), Some(b)) => {
+                    out.push('-');
+                    out.push_str(a);
+                    out.push('\n');
+                    out.push('+');
+                    out.push_str(b);
+                    out.push('\n');
+                }
+                (Some(a), None) => {
+                    out.push('-');
+                    out.push_str(a);
+                    out.push('\n');
+                }
+                (None, Some(b)) => {
+                    out.push('+');
+                    out.push_str(b);
+                    out.push('\n');
+                }
+                (None, None) => {}
             }
-            (Some(a), Some(b)) => {
-                out.push('-');
-                out.push_str(a);
-                out.push('\n');
-                out.push('+');
-                out.push_str(b);
-                out.push('\n');
-            }
-            (Some(a), None) => {
-                out.push('-');
-                out.push_str(a);
-                out.push('\n');
-            }
-            (None, Some(b)) => {
-                out.push('+');
-                out.push_str(b);
-                out.push('\n');
-            }
-            (None, None) => {}
+        }
+        return out;
+    }
+
+    // Standard bottom-up LCS DP table.
+    let cols = m + 1;
+    let mut dp = vec![0usize; (n + 1) * cols];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i * cols + j] = if old_lines[i] == new_lines[j] {
+                dp[(i + 1) * cols + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+            };
+        }
+    }
+
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < n || j < m {
+        if i < n && j < m && old_lines[i] == new_lines[j] {
+            out.push(' ');
+            out.push_str(old_lines[i]);
+            out.push('\n');
+            i += 1;
+            j += 1;
+        } else if i < n && (j == m || dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
+            out.push('-');
+            out.push_str(old_lines[i]);
+            out.push('\n');
+            i += 1;
+        } else {
+            out.push('+');
+            out.push_str(new_lines[j]);
+            out.push('\n');
+            j += 1;
         }
     }
     out
@@ -174,6 +348,7 @@ pub fn unified_diff(remote_path: &str, before: &str, after: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn root_0644() -> FileMetadata {
         FileMetadata {
@@ -202,16 +377,47 @@ mod tests {
     }
 
     #[test]
+    fn persists_and_verifies_snapshot_on_disk() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ssh_atlas_snap_{unique}"));
+        let rec = persist_snapshot(
+            &dir,
+            "prod-01",
+            "/etc/hosts",
+            b"127.0.0.1 localhost\n",
+            "2026-12-30T00:00:00Z",
+        )
+        .expect("persist");
+        let (loaded, bytes) = load_persisted_snapshot(&dir, &rec.snapshot_id).expect("load");
+        assert_eq!(loaded.host, "prod-01");
+        assert_eq!(bytes, b"127.0.0.1 localhost\n");
+
+        // Reject traversal snapshot id.
+        assert_eq!(
+            load_persisted_snapshot(&dir, "../evil").unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn detects_out_of_band_drift_conflict() {
         let err = check_optimistic_lock("/etc/nginx/nginx.conf", "aaa", "bbb").unwrap_err();
         assert_eq!(err.code, ErrorCode::DriftConflict);
     }
 
     #[test]
-    fn produces_clean_unified_diff() {
-        let diff = unified_diff("/etc/hosts", "127.0.0.1 localhost\n", "127.0.0.1 local\n");
+    fn produces_clean_lcs_unified_diff() {
+        let diff = unified_diff(
+            "/etc/hosts",
+            "line1\nline2\nline3\n",
+            "inserted\nline1\nline2\nline3\n",
+        );
         assert!(diff.contains("--- a/etc/hosts"));
-        assert!(diff.contains("-127.0.0.1 localhost"));
-        assert!(diff.contains("+127.0.0.1 local"));
+        assert!(diff.contains("+inserted\n line1\n line2\n line3\n"));
+        assert!(!diff.contains("-line1"));
     }
 }

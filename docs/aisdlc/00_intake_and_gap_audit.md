@@ -4,7 +4,7 @@
 > **Mode:** `greenfield`  
 > **Project:** `ssh-atlas` — Universal Remote SSH Explorer, Linux Admin X-Ray & Contract-Gated MCP Server (MIT)  
 > **Date:** 2026-12-30  
-> **Phase Status:** Gate A **APPROVED** · **`v0.3.0` Built** (14 Rust zero-dep crates, live stdio MCP server, persistent audit ledger, `probe write/upload/download/detect`, Open VSX/Antigravity `sshatlas://` `Ctrl+S` editing adapter)
+> **Phase Status:** Gate A **APPROVED** · **`v0.5.0` Built** (14 Rust zero-dep crates, all 18/18 MCP tools, local IPC daemon lifecycle, persisted snapshots/rollback, LCS diffs, cross-process locked audit ledger, `node --test` + Rust CLI integration tests, real Docker SSH E2E testbed, GitHub Actions CI + release workflows)
 
 ---
 

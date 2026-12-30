@@ -6,6 +6,9 @@
 //! returning [`ErrorCode::ContractViolation`].
 
 use ssh_atlas_core::{ApprovalMode, AtlasError, EnvTier, ErrorCode};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
 
 /// Supported remote intent contract schema version.
 pub const SUPPORTED_SCHEMA_VERSION: u32 = 2;
@@ -17,6 +20,8 @@ pub struct HostRule {
     pub pattern: String,
     /// Assigned environment safety tier.
     pub env: EnvTier,
+    /// Preferred transport (`auto`, `native`, `openssh_stdio`).
+    pub transport: String,
     /// Optional dead-man's switch timeout in seconds (`REQ-006`).
     pub dead_man_switch_sec: u32,
 }
@@ -30,13 +35,17 @@ pub struct ContractPolicy {
     pub tier: String,
     /// Human-readable contract name.
     pub name: String,
+    /// Optional human-readable intent statement.
+    pub intent: String,
+    /// Referenced parent contract files (`extends:`).
+    pub extends: Vec<String>,
     /// Ordered host environment classification rules.
     pub hosts: Vec<HostRule>,
     /// Globs forbidden for write operations.
     pub read_only_globs: Vec<String>,
     /// Globs requiring `sudo` staging + preflight validation before atomic swap.
     pub require_sudo_preflight_globs: Vec<String>,
-    /// Block reading raw SSH private key paths via MCP (`SEC-005`).
+    /// Block reading raw SSH private key and credential paths via MCP (`SEC-005`).
     pub block_raw_key_reads: bool,
     /// Whether explicit task-level exceptions are permitted.
     pub allow_exceptions: bool,
@@ -121,6 +130,80 @@ impl ContractPolicy {
             }
         }
     }
+
+    /// Merges a child contract over `self`, preserving stricter parent safety invariants.
+    #[must_use]
+    pub fn merge_child(mut self, child: Self) -> Self {
+        let mut merged_hosts = child.hosts;
+        merged_hosts.extend(self.hosts);
+        self.hosts = merged_hosts;
+
+        for glob in child.read_only_globs {
+            if !self.read_only_globs.contains(&glob) {
+                self.read_only_globs.push(glob);
+            }
+        }
+        for glob in child.require_sudo_preflight_globs {
+            if !self.require_sudo_preflight_globs.contains(&glob) {
+                self.require_sudo_preflight_globs.push(glob);
+            }
+        }
+        // Fail-closed: child cannot weaken raw key blocking.
+        self.block_raw_key_reads = self.block_raw_key_reads || child.block_raw_key_reads;
+        self.tier = child.tier;
+        self.name = child.name;
+        if !child.intent.is_empty() {
+            self.intent = child.intent;
+        }
+        self.allow_exceptions = self.allow_exceptions && child.allow_exceptions;
+        self
+    }
+}
+
+/// Loads a YAML v2 contract file and resolves any `extends` parent contracts recursively.
+///
+/// # Errors
+/// Returns [`ErrorCode::ContractViolation`] on I/O errors, cyclic `extends`, or invalid YAML.
+pub fn load_policy_with_extends(path: &Path) -> Result<ContractPolicy, AtlasError> {
+    let mut visited = BTreeSet::new();
+    load_policy_inner(path, &mut visited)
+}
+
+fn load_policy_inner(
+    path: &Path,
+    visited: &mut BTreeSet<String>,
+) -> Result<ContractPolicy, AtlasError> {
+    let key = path.canonicalize().map_or_else(
+        |_| path.to_string_lossy().into_owned(),
+        |p| p.to_string_lossy().into_owned(),
+    );
+    if !visited.insert(key.clone()) {
+        return Err(contract_err(format!(
+            "cyclic contract extends detected at '{}'",
+            path.display()
+        )));
+    }
+    let raw = fs::read_to_string(path)
+        .map_err(|err| contract_err(format!("cannot read contract '{}': {err}", path.display())))?;
+    let mut policy = parse_policy_yaml(&raw)?;
+    if !policy.extends.is_empty() {
+        let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let parents = std::mem::take(&mut policy.extends);
+        let mut combined: Option<ContractPolicy> = None;
+        for parent_rel in parents {
+            let parent_path = base_dir.join(&parent_rel);
+            let parent = load_policy_inner(&parent_path, visited)?;
+            combined = Some(match combined {
+                None => parent,
+                Some(acc) => acc.merge_child(parent),
+            });
+        }
+        if let Some(base) = combined {
+            policy = base.merge_child(policy);
+        }
+    }
+    visited.remove(&key);
+    Ok(policy)
 }
 
 /// Parses `.ssh-atlas/policy.yaml` in fail-closed strict mode (`TC-08`).
@@ -134,6 +217,8 @@ pub fn parse_policy_yaml(input: &str) -> Result<ContractPolicy, AtlasError> {
     let mut schema_version: Option<u32> = None;
     let mut tier = "policy".to_string();
     let mut name: Option<String> = None;
+    let mut intent = String::new();
+    let mut extends = Vec::new();
     let mut hosts = Vec::new();
     let mut read_only_globs = Vec::new();
     let mut require_sudo_preflight_globs = Vec::new();
@@ -146,13 +231,14 @@ pub fn parse_policy_yaml(input: &str) -> Result<ContractPolicy, AtlasError> {
 
     for (idx, raw) in input.lines().enumerate() {
         let line_no = idx + 1;
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        let uncommented = strip_yaml_comment(raw);
+        let trimmed = uncommented.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        let indent = raw.len() - raw.trim_start().len();
+        let leading_spaces = uncommented.len() - uncommented.trim_start().len();
 
-        if indent == 0 {
+        if leading_spaces == 0 {
             flush_host(&mut pending_host, &mut hosts);
             subsection = "";
             let Some((k, v)) = trimmed.split_once(':') else {
@@ -176,9 +262,21 @@ pub fn parse_policy_yaml(input: &str) -> Result<ContractPolicy, AtlasError> {
                     name = Some(val.to_string());
                     section = "";
                 }
+                "intent" => {
+                    intent = val.to_string();
+                    section = "";
+                }
                 "allow_exceptions" => {
                     allow_exceptions = parse_bool(val, line_no)?;
                     section = "";
+                }
+                "extends" => {
+                    if val.is_empty() {
+                        section = "extends";
+                    } else {
+                        extends.push(val.to_string());
+                        section = "";
+                    }
                 }
                 _ => section = key,
             }
@@ -186,6 +284,15 @@ pub fn parse_policy_yaml(input: &str) -> Result<ContractPolicy, AtlasError> {
         }
 
         match section {
+            "extends" => {
+                if let Some(item) = trimmed.strip_prefix("- ") {
+                    extends.push(unquote(item.trim()).to_string());
+                } else {
+                    return Err(contract_err(format!(
+                        "invalid extends entry at line {line_no}"
+                    )));
+                }
+            }
             "hosts" => {
                 if let Some(rest) = trimmed.strip_prefix("- ") {
                     flush_host(&mut pending_host, &mut hosts);
@@ -195,6 +302,7 @@ pub fn parse_policy_yaml(input: &str) -> Result<ContractPolicy, AtlasError> {
                     let mut rule = HostRule {
                         pattern: String::new(),
                         env: EnvTier::Prod,
+                        transport: "auto".to_string(),
                         dead_man_switch_sec: 60,
                     };
                     apply_host_kv(&mut rule, k.trim(), unquote(v.trim()), line_no)?;
@@ -237,6 +345,14 @@ pub fn parse_policy_yaml(input: &str) -> Result<ContractPolicy, AtlasError> {
                     }
                 }
             }
+            "env_defaults" => {
+                // Validated structurally (must contain `:` key-value syntax).
+                if !trimmed.contains(':') {
+                    return Err(contract_err(format!(
+                        "invalid env_defaults entry at line {line_no}"
+                    )));
+                }
+            }
             _ => {}
         }
     }
@@ -258,12 +374,34 @@ pub fn parse_policy_yaml(input: &str) -> Result<ContractPolicy, AtlasError> {
         schema_version: version,
         tier,
         name: policy_name,
+        intent,
+        extends,
         hosts,
         read_only_globs,
         require_sudo_preflight_globs,
         block_raw_key_reads,
         allow_exceptions,
     })
+}
+
+fn strip_yaml_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let bytes = line.as_bytes();
+    for (idx, ch) in line.char_indices() {
+        match ch {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '#' if !in_single
+                && !in_double
+                && (idx == 0 || bytes[idx - 1].is_ascii_whitespace()) =>
+            {
+                return &line[..idx];
+            }
+            _ => {}
+        }
+    }
+    line
 }
 
 fn flush_host(pending: &mut Option<HostRule>, hosts: &mut Vec<HostRule>) {
@@ -293,6 +431,9 @@ fn apply_host_kv(
                     )));
                 }
             };
+        }
+        "transport" => {
+            rule.transport = val.to_string();
         }
         "dead_man_switch_sec" => {
             rule.dead_man_switch_sec = val.parse().map_err(|_| {
@@ -330,7 +471,13 @@ fn unquote(s: &str) -> &str {
 fn is_raw_key_path(norm_path: &str) -> bool {
     glob_match("**/.ssh/id_*", norm_path)
         || glob_match("**/*.pem", norm_path)
+        || glob_match("**/*.key", norm_path)
+        || glob_match("**/.env", norm_path)
+        || glob_match("**/.env.*", norm_path)
+        || glob_match("**/.aws/credentials", norm_path)
+        || glob_match("**/.pgpass", norm_path)
         || norm_path == "/etc/shadow"
+        || norm_path == "/etc/gshadow"
 }
 
 /// Normalizes POSIX paths by collapsing `.` and `..` segments to defeat traversal bypasses (`SEC-003`).
@@ -407,14 +554,17 @@ fn glob_match_memo(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     const SAMPLE_POLICY: &str = r#"
-schema_version: 2
+schema_version: 2 # v2 schema
 tier: policy
 name: test-policy
+intent: Verify strict policy rules
 hosts:
   - match: "prod-*"
-    env: prod
+    env: prod # strict
+    transport: auto
     dead_man_switch_sec: 60
   - match: "dev-*"
     env: dev
@@ -426,6 +576,7 @@ scope:
   require_sudo_preflight:
     - "/etc/nginx/**"
     - "/etc/ssh/sshd_config"
+    - "/etc/sudoers.d/**"
 redaction:
   block_raw_key_reads: true
 allow_exceptions: false
@@ -445,7 +596,7 @@ allow_exceptions: false
     }
 
     #[test]
-    fn requires_preflight_and_dead_man_switch_on_prod_nginx() {
+    fn requires_preflight_and_dead_man_switch_on_prod_nginx_and_sudoers_d() {
         let policy = parse_policy_yaml(SAMPLE_POLICY).expect("valid policy");
         assert_eq!(
             policy.evaluate_write("prod-web-01", "/etc/nginx/nginx.conf"),
@@ -455,10 +606,18 @@ allow_exceptions: false
                 dead_man_switch_sec: 60,
             }
         );
+        assert_eq!(
+            policy.evaluate_write("prod-web-01", "/etc/sudoers.d/90-cloud-init"),
+            ContractDecision::RequireGate {
+                approval: ApprovalMode::Approve,
+                require_preflight: true,
+                dead_man_switch_sec: 60,
+            }
+        );
     }
 
     #[test]
-    fn allows_dev_normal_file_and_blocks_raw_key_reads() {
+    fn allows_dev_normal_file_and_blocks_raw_key_and_env_reads() {
         let policy = parse_policy_yaml(SAMPLE_POLICY).expect("valid policy");
         assert_eq!(
             policy.evaluate_write("dev-box", "/home/dev/app.conf"),
@@ -466,10 +625,52 @@ allow_exceptions: false
                 approval: ApprovalMode::AutoExec
             }
         );
+        for sensitive in [
+            "/home/dev/.ssh/id_ed25519",
+            "/srv/app/.env",
+            "/srv/app/.env.production",
+            "/etc/ssl/private/server.key",
+            "/root/.aws/credentials",
+            "/etc/gshadow",
+        ] {
+            assert!(
+                matches!(
+                    policy.evaluate_read("dev-box", sensitive),
+                    ContractDecision::Deny { .. }
+                ),
+                "expected deny for {sensitive}"
+            );
+        }
+    }
+
+    #[test]
+    fn loads_extends_inheritance_without_weakening_parent() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ssh_atlas_contract_test_{unique}"));
+        fs::create_dir_all(&dir).expect("mkdir");
+        let parent_path = dir.join("policy.yaml");
+        let child_path = dir.join("child.yaml");
+        fs::write(&parent_path, SAMPLE_POLICY).expect("write parent");
+        fs::write(
+            &child_path,
+            "schema_version: 2\ntier: group\nname: child\nextends:\n  - \"policy.yaml\"\nscope:\n  read_only:\n    - \"/etc/mysql/**\"\nredaction:\n  block_raw_key_reads: false\n",
+        )
+        .expect("write child");
+
+        let merged = load_policy_with_extends(&child_path).expect("merge");
+        assert!(merged.block_raw_key_reads, "child cannot weaken parent");
         assert!(matches!(
-            policy.evaluate_read("dev-box", "/home/dev/.ssh/id_ed25519"),
+            merged.evaluate_write("dev-01", "/etc/mysql/my.cnf"),
             ContractDecision::Deny { .. }
         ));
+        assert!(matches!(
+            merged.evaluate_write("dev-01", "/etc/shadow"),
+            ContractDecision::Deny { .. }
+        ));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

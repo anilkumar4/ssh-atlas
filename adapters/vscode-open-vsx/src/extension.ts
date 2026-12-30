@@ -1,23 +1,21 @@
 /**
- * ssh-atlas v0.3.0 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
+ * ssh-atlas v0.5.0 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
  * + OS-adaptive Server X-Ray + contract-gated MCP companion.
  *
  * Works identically in Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae.
  */
 import * as vscode from "vscode";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-
-function isSafeHostTarget(host: string): boolean {
-  return host.length > 0 && host.length <= 253 && !host.startsWith("-") && /^[a-zA-Z0-9._@:-]+$/.test(host);
-}
-
-function sha256Hex(data: Uint8Array): string {
-  return createHash("sha256").update(data).digest("hex");
-}
+import {
+  classifyGroup,
+  isSafeHostTarget,
+  joinPosix,
+  requiresProdConfirmation,
+  sha256Hex,
+} from "./helpers";
 
 function getBinary(): string {
   return vscode.workspace.getConfiguration("sshAtlas").get<string>("binaryPath", "ssh-atlas");
@@ -27,18 +25,19 @@ function wsPath(): string | undefined {
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 }
 
-function runAtlas(args: string[], cwd?: string, stdin?: Uint8Array): Promise<string> {
+function runAtlasBuffer(args: string[], cwd?: string, stdin?: Uint8Array): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       getBinary(),
       args,
-      { cwd, timeout: 20_000, maxBuffer: 4 * 1024 * 1024 },
+      { cwd, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, encoding: "buffer" },
       (err, stdout, stderr) => {
         if (err) {
-          reject(new Error((stderr || err.message).trim()));
+          const msg = Buffer.isBuffer(stderr) ? stderr.toString("utf8") : String(stderr || err.message);
+          reject(new Error(msg.trim()));
           return;
         }
-        resolve(stdout.replace(/\r\n/g, "\n"));
+        resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout));
       },
     );
     if (stdin && child.stdin) {
@@ -48,18 +47,8 @@ function runAtlas(args: string[], cwd?: string, stdin?: Uint8Array): Promise<str
   });
 }
 
-function joinPosix(base: string, name: string): string {
-  const cleanBase = base === "/" ? "" : base.replace(/\/+$/, "");
-  const cleanName = name.replace(/^\/+/, "");
-  return `${cleanBase}/${cleanName}` || "/";
-}
-
-function classifyGroup(alias: string): "Prod" | "Staging" | "Dev" | "Other" {
-  const low = alias.toLowerCase();
-  if (low.startsWith("prod") || low.includes("-prod")) return "Prod";
-  if (low.startsWith("stag") || low.includes("-stag")) return "Staging";
-  if (low.startsWith("dev") || low.includes("-dev") || low.includes("local")) return "Dev";
-  return "Other";
+function runAtlas(args: string[], cwd?: string, stdin?: Uint8Array): Promise<string> {
+  return runAtlasBuffer(args, cwd, stdin).then((buf) => buf.toString("utf8").replace(/\r\n/g, "\n"));
 }
 
 /**
@@ -70,13 +59,20 @@ class AtlasRemoteFs implements vscode.FileSystemProvider {
   private readonly emitter = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
   readonly onDidChangeFile = this.emitter.event;
   private readonly baselineHashes = new Map<string, string>();
+  private readonly fileStats = new Map<string, { size: number; mtime: number }>();
 
   watch(): vscode.Disposable {
     return new vscode.Disposable(() => {});
   }
 
-  stat(): vscode.FileStat {
-    return { type: vscode.FileType.File, ctime: 0, mtime: Date.now(), size: 0 };
+  stat(uri: vscode.Uri): vscode.FileStat {
+    const cached = this.fileStats.get(uri.toString());
+    return {
+      type: vscode.FileType.File,
+      ctime: 0,
+      mtime: cached?.mtime ?? 0,
+      size: cached?.size ?? 0,
+    };
   }
 
   readDirectory(): [string, vscode.FileType][] {
@@ -90,10 +86,10 @@ class AtlasRemoteFs implements vscode.FileSystemProvider {
   async readFile(uri: vscode.Uri): Promise<Uint8Array> {
     const host = uri.authority;
     const remotePath = uri.path || "/";
-    // Use `read-raw` (size-capped, raw-key blocked, never silently redacted/truncated) to avoid corrupting files on Ctrl+S.
-    const content = await runAtlas(["probe", "read-raw", host, remotePath], wsPath());
-    const buf = Buffer.from(content, "utf8");
+    // Raw buffer read prevents UTF-8 lossy corruption on non-UTF8 files during Ctrl+S edits.
+    const buf = await runAtlasBuffer(["probe", "read-raw", host, remotePath], wsPath());
     this.baselineHashes.set(uri.toString(), sha256Hex(buf));
+    this.fileStats.set(uri.toString(), { size: buf.byteLength, mtime: Date.now() });
     return buf;
   }
 
@@ -106,6 +102,7 @@ class AtlasRemoteFs implements vscode.FileSystemProvider {
     if (expected) args.push("--expected-sha256", expected);
     const res = await runAtlas(args, wsPath(), content);
     this.baselineHashes.set(uri.toString(), sha256Hex(content));
+    this.fileStats.set(uri.toString(), { size: content.byteLength, mtime: Date.now() });
     this.emitter.fire([{ type: vscode.FileChangeType.Changed, uri }]);
     void vscode.window.showInformationMessage(res.trim());
   }
@@ -396,6 +393,14 @@ class ContractsProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
     this.refresh();
   }
 
+  removeForwardByTerminal(terminal: vscode.Terminal): void {
+    const next = this.forwards.filter((f) => f.terminal !== terminal);
+    if (next.length !== this.forwards.length) {
+      this.forwards = next;
+      this.refresh();
+    }
+  }
+
   refresh(): void {
     this.emitter.fire(undefined);
   }
@@ -434,6 +439,10 @@ class ContractsProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
 }
 
 function launchSshTerminal(host: string): void {
+  if (!isSafeHostTarget(host)) {
+    void vscode.window.showErrorMessage(`Invalid SSH host target '${host}' (blocked for safety).`);
+    return;
+  }
   const term = vscode.window.createTerminal({
     name: `SSH: ${host}`,
     shellPath: "ssh",
@@ -470,6 +479,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerTreeDataProvider("sshAtlas.hosts", hostsProvider),
     vscode.window.registerTreeDataProvider("sshAtlas.xray", xrayProvider),
     vscode.window.registerTreeDataProvider("sshAtlas.contracts", contractsProvider),
+    vscode.window.onDidCloseTerminal((term) => contractsProvider.removeForwardByTerminal(term)),
 
     vscode.commands.registerCommand("sshAtlas.connectHost", async () => {
       const target = await resolveHostTarget();
@@ -532,13 +542,13 @@ export function activate(context: vscode.ExtensionContext): void {
       term.show();
       if (process.platform === "win32") {
         const psCmd = fs.existsSync(pubPath)
-          ? `type "$env:USERPROFILE\\.ssh\\id_ed25519.pub" | ssh ${target} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"`
-          : `ssh-keygen -t ed25519 -f "$env:USERPROFILE\\.ssh\\id_ed25519"; type "$env:USERPROFILE\\.ssh\\id_ed25519.pub" | ssh ${target} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"`;
+          ? `type "$env:USERPROFILE\\.ssh\\id_ed25519.pub" | ssh -o StrictHostKeyChecking=yes -- ${target} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"`
+          : `ssh-keygen -t ed25519 -f "$env:USERPROFILE\\.ssh\\id_ed25519"; type "$env:USERPROFILE\\.ssh\\id_ed25519.pub" | ssh -o StrictHostKeyChecking=yes -- ${target} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"`;
         term.sendText(psCmd);
       } else {
         const shCmd = fs.existsSync(pubPath)
-          ? `ssh-copy-id ${target}`
-          : `ssh-keygen -t ed25519 && ssh-copy-id ${target}`;
+          ? `ssh-copy-id -o StrictHostKeyChecking=yes -- ${target}`
+          : `ssh-keygen -t ed25519 && ssh-copy-id -o StrictHostKeyChecking=yes -- ${target}`;
         term.sendText(shCmd);
       }
     }),
@@ -559,7 +569,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand("sshAtlas.editRemoteFile", async (node?: XRayNode) => {
       if (!xrayProvider.activeHost || !node?.remotePath) return;
-      const uri = vscode.Uri.parse(`sshatlas://${xrayProvider.activeHost}${node.remotePath}`);
+      const uri = vscode.Uri.from({
+        scheme: "sshatlas",
+        authority: xrayProvider.activeHost,
+        path: node.remotePath,
+      });
       try {
         const doc = await vscode.workspace.openTextDocument(uri);
         await vscode.window.showTextDocument(doc, { preview: false });
@@ -570,7 +584,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
     vscode.commands.registerCommand("sshAtlas.editRemoteFileSudo", async (node?: XRayNode) => {
       if (!xrayProvider.activeHost || !node?.remotePath) return;
-      const uri = vscode.Uri.parse(`sshatlas://${xrayProvider.activeHost}${node.remotePath}?sudo=1`);
+      const uri = vscode.Uri.from({
+        scheme: "sshatlas",
+        authority: xrayProvider.activeHost,
+        path: node.remotePath,
+        query: "sudo=1",
+      });
       try {
         const doc = await vscode.workspace.openTextDocument(uri);
         await vscode.window.showTextDocument(doc, { preview: false });
@@ -751,7 +770,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!picked || picked.length === 0) return;
       const cmd = await vscode.window.showInputBox({ prompt: "Command to execute across selected hosts", value: "uptime" });
       if (!cmd) return;
-      const hasProd = picked.some((h) => classifyGroup(h) === "Prod");
+      const hasProd = picked.some((h) => requiresProdConfirmation(h));
       const args = ["multiexec", picked.join(",")];
       if (hasProd) {
         const confirm = await vscode.window.showWarningMessage(

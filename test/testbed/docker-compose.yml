@@ -1,29 +1,45 @@
-# Deterministic local SSH test matrix for ssh-atlas (INFRA-001, TC-02..TC-18).
-# Runs non-privileged test targets with NO hardcoded production credentials.
+# Deterministic local/CI SSH test matrix for ssh-atlas (INFRA-001, TC-02..TC-17).
+# Zero hardcoded keys or passwords: mount an ephemeral test pubkey via TEST_KEYS_DIR.
 services:
   alpine-musl:
-    image: alpine:3.21
+    build:
+      context: .
+      dockerfile: Dockerfile.alpine
+      args:
+        ALLOW_TCP_FORWARDING: "yes"
     container_name: ssh-atlas-test-alpine
-    command: ["sh", "-c", "sleep infinity"]
-    read_only: true
-    tmpfs:
-      - /tmp:noexec,nosuid,nodev
+    ports:
+      - "127.0.0.1:2221:22"
+    volumes:
+      - "${TEST_KEYS_DIR:-./.ephemeral-keys}:/test-keys:ro"
     security_opt:
       - no-new-privileges:true
 
   ubuntu-target:
-    image: ubuntu:24.04
+    build:
+      context: .
+      dockerfile: Dockerfile.ubuntu
     container_name: ssh-atlas-test-ubuntu
-    command: ["sh", "-c", "sleep infinity"]
+    ports:
+      - "127.0.0.1:2222:22"
+    volumes:
+      - "${TEST_KEYS_DIR:-./.ephemeral-keys}:/test-keys:ro"
     security_opt:
       - no-new-privileges:true
 
-  # Hardened bastion profile: noexec /home, AllowTcpForwarding no configured during test bootstrap.
+  # Hardened bastion profile: noexec /home, AllowTcpForwarding no.
   hardened-bastion:
-    image: alpine:3.21
+    build:
+      context: .
+      dockerfile: Dockerfile.alpine
+      args:
+        ALLOW_TCP_FORWARDING: "no"
     container_name: ssh-atlas-test-bastion
-    command: ["sh", "-c", "sleep infinity"]
+    ports:
+      - "127.0.0.1:2223:22"
     tmpfs:
       - /home:noexec,nosuid,nodev
+    volumes:
+      - "${TEST_KEYS_DIR:-./.ephemeral-keys}:/test-keys:ro"
     security_opt:
       - no-new-privileges:true

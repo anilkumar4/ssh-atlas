@@ -11,6 +11,8 @@ use ssh_atlas_core::{AtlasError, ErrorCode};
 pub enum ValidatorKind {
     /// `nginx -t -c <staged>`
     Nginx,
+    /// `apachectl -t -f <staged>`
+    Apache,
     /// `visudo -cf <staged>`
     Sudoers,
     /// `sshd -t -f <staged>`
@@ -31,6 +33,7 @@ impl ValidatorKind {
     pub fn argv(self, staged_path: &str) -> Vec<String> {
         match self {
             Self::Nginx => vec!["nginx", "-t", "-c", staged_path],
+            Self::Apache => vec!["apachectl", "-t", "-f", staged_path],
             Self::Sudoers => vec!["visudo", "-cf", staged_path],
             Self::Sshd => vec!["sshd", "-t", "-f", staged_path],
             Self::SystemdUnit => vec!["systemd-analyze", "verify", staged_path],
@@ -50,10 +53,30 @@ impl ValidatorKind {
     }
 }
 
-/// Detects the appropriate [`ValidatorKind`] for a normalized remote POSIX path.
+/// Normalizes a POSIX path by collapsing `//`, `.`, and `..` segments before rule matching.
+fn normalize_posix_path(raw: &str) -> String {
+    let absolute = raw.starts_with('/');
+    let mut stack: Vec<&str> = Vec::new();
+    for seg in raw.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                stack.pop();
+            }
+            s => stack.push(s),
+        }
+    }
+    if absolute {
+        format!("/{}", stack.join("/"))
+    } else {
+        stack.join("/")
+    }
+}
+
+/// Detects the appropriate [`ValidatorKind`] for a remote POSIX path (normalized first).
 #[must_use]
 pub fn detect_validator(remote_path: &str) -> Option<ValidatorKind> {
-    let lower = remote_path.to_ascii_lowercase();
+    let lower = normalize_posix_path(remote_path).to_ascii_lowercase();
     let has_ext = |ext: &str| {
         std::path::Path::new(&lower)
             .extension()
@@ -61,6 +84,10 @@ pub fn detect_validator(remote_path: &str) -> Option<ValidatorKind> {
     };
     if lower.starts_with("/etc/nginx/") && has_ext("conf") {
         Some(ValidatorKind::Nginx)
+    } else if (lower.starts_with("/etc/apache2/") || lower.starts_with("/etc/httpd/"))
+        && (has_ext("conf") || lower.ends_with(".conf.d"))
+    {
+        Some(ValidatorKind::Apache)
     } else if lower == "/etc/sudoers" || lower.starts_with("/etc/sudoers.d/") {
         Some(ValidatorKind::Sudoers)
     } else if lower == "/etc/ssh/sshd_config" || lower.starts_with("/etc/ssh/sshd_config.d/") {
@@ -84,10 +111,10 @@ pub fn detect_validator(remote_path: &str) -> Option<ValidatorKind> {
     }
 }
 
-/// Evaluates whether a path is a lockout-critical firewall or auth config.
+/// Evaluates whether a path is a lockout-critical firewall or auth config (normalized first).
 #[must_use]
 pub fn is_lockout_sensitive_path(remote_path: &str) -> bool {
-    let lower = remote_path.to_ascii_lowercase();
+    let lower = normalize_posix_path(remote_path).to_ascii_lowercase();
     lower == "/etc/nftables.conf"
         || lower.starts_with("/etc/ufw/")
         || detect_validator(&lower).is_some_and(ValidatorKind::requires_dead_man_switch)
@@ -170,6 +197,12 @@ mod tests {
             v.argv("/etc/nginx/.ssh-atlas-stage-1"),
             vec!["nginx", "-t", "-c", "/etc/nginx/.ssh-atlas-stage-1"]
         );
+        let apache = detect_validator("/etc/apache2/sites-enabled/app.conf").expect("apache");
+        assert_eq!(apache, ValidatorKind::Apache);
+        assert_eq!(
+            apache.argv("/tmp/stage"),
+            vec!["apachectl", "-t", "-f", "/tmp/stage"]
+        );
         assert_eq!(
             detect_validator("/etc/sudoers"),
             Some(ValidatorKind::Sudoers)
@@ -177,6 +210,20 @@ mod tests {
         assert!(is_lockout_sensitive_path("/etc/ssh/sshd_config"));
         assert!(is_lockout_sensitive_path("/etc/nftables.conf"));
         assert_eq!(detect_validator("/home/user/notes.txt"), None);
+    }
+
+    #[test]
+    fn normalizes_paths_to_prevent_validator_bypass() {
+        assert_eq!(
+            detect_validator("/etc/nginx/../nginx/nginx.conf"),
+            Some(ValidatorKind::Nginx)
+        );
+        assert_eq!(
+            detect_validator("/etc//ssh///sshd_config"),
+            Some(ValidatorKind::Sshd)
+        );
+        assert!(is_lockout_sensitive_path("/etc/foo/../ssh/sshd_config"));
+        assert!(is_lockout_sensitive_path("/etc/ufw/../nftables.conf"));
     }
 
     #[test]

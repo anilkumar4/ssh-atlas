@@ -1,19 +1,21 @@
 //! CLI entry point for `ssh-atlas` (`TASK-001`, `TASK-002`, `TASK-004`, `TASK-007`, `TASK-009`, `SEC-001`).
 
+mod daemon_cmd;
 mod extras_cmd;
 mod mcp_runtime;
 mod probe_cmd;
 
 use ssh_atlas_audit::AuditLedger;
-use ssh_atlas_audit::persist::verify_jsonl_file;
-use ssh_atlas_contract::parse_policy_yaml;
+use ssh_atlas_audit::persist::{export_entries_since, read_tail_entries, verify_jsonl_file};
+use ssh_atlas_contract::load_policy_with_extends;
 use ssh_atlas_core::{ATLAS_VERSION, AtlasError, ErrorCode, PROTOCOL_VERSION};
 use ssh_atlas_fleet::compute_fleet_drift;
 use ssh_atlas_ipc::default_ipc_endpoint;
 use ssh_atlas_mcp::{TOOL_CATALOG, render_zero_secret_mcp_config};
 use ssh_atlas_preflight::{detect_validator, is_lockout_sensitive_path};
 use ssh_atlas_redact::wrap_untrusted_remote_data;
-use ssh_atlas_sshconfig::{build_hop_graph, parse_ssh_config};
+use ssh_atlas_snapshot::load_persisted_snapshot;
+use ssh_atlas_sshconfig::{build_hop_graph, parse_ssh_config_file};
 use ssh_atlas_transport::select_transport;
 use std::env;
 use std::fmt::Write as _;
@@ -23,12 +25,23 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn reject_forbidden_flags(args: &[String]) -> Result<(), AtlasError> {
+    const FORBIDDEN: &[&str] = &[
+        "--password",
+        "--passphrase",
+        "--private-key",
+        "--secret",
+        "--token",
+    ];
     for arg in args {
-        if arg == "--password" || arg.starts_with("--password=") {
-            return Err(AtlasError::new(
-                ErrorCode::InvalidInput,
-                "passing --password on the CLI is forbidden (SEC-001); use OS keychain, ssh-agent, or FIDO2",
-            ));
+        for flag in FORBIDDEN {
+            if arg == flag || arg.starts_with(&format!("{flag}=")) {
+                return Err(AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "passing {flag} on the CLI is forbidden (SEC-001); use OS keychain, ssh-agent, or FIDO2"
+                    ),
+                ));
+            }
         }
     }
     Ok(())
@@ -49,34 +62,26 @@ fn default_ssh_config_path() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(".ssh").join("config"))
 }
 
-fn read_text_file(path: &Path, label: &str) -> Result<String, AtlasError> {
-    fs::read_to_string(path).map_err(|err| {
-        AtlasError::new(
-            ErrorCode::InvalidInput,
-            format!("unable to read {label} '{}': {err}", path.display()),
-        )
-    })
-}
-
 fn print_help() {
     println!("ssh-atlas {ATLAS_VERSION} (MIT) — Universal Remote SSH Explorer & MCP Core");
     println!("Commands:");
-    println!("  daemon                  Start local IPC daemon (Unix socket / Win32 Named Pipe)");
-    println!("  mcp serve [--workspace p] Run live zero-secret stdio MCP server");
+    println!("  daemon [start|status|restart|stop] Manage local IPC daemon");
+    println!("  mcp serve [--workspace p] Run live zero-secret stdio MCP server (18 tools)");
     println!("  mcp init [workspace]      Emit zero-secret .agents/mcp_config.json");
     println!("  mcp catalog               List typed MCP tools and risk tiers");
     println!("  host [list|graph|add]     Manage SSH hosts and bastion topology");
-    println!("  probe <fs|read|units|...> Live agentless X-Ray probes over SSH");
-    println!("  contract [check <path>]   Validate .ssh-atlas/*.yaml contracts");
+    println!("  probe <subcmd> <host>     Live agentless X-Ray, safe write, rollback & SCP");
+    println!("  contract [check <path>]   Validate .ssh-atlas/*.yaml contracts (with extends)");
     println!("  preflight detect <path>   Inspect validator & dead-man's switch rule");
-    println!("  audit [selftest|verify]   Verify hash-chained audit ledger");
+    println!("  audit [selftest|verify|tail|export] Inspect/verify hash-chained audit ledger");
+    println!("  snapshot [list|show <id>] Inspect content-addressed local rollback snapshots");
     println!("  redact-selftest           Verify secret redaction & IPI wrapper");
     println!("  fleet diff <host=sha>...  Compare config drift across host groups");
     println!("  forward <h> <l:rhost:rp>  Print hardened local SSH port-forward command");
     println!("  multiexec <h1,h2> -- cmd  Contract-gated multi-host command broadcast");
     println!("  key convert-ppk <in> <o>  Convert PuTTY .ppk key via puttygen");
-    println!("  doctor                  Print local runtime, IPC, and OpenSSH diagnostics");
-    println!("  version                 Show version and IPC protocol level");
+    println!("  doctor                    Print local runtime, IPC, and OpenSSH diagnostics");
+    println!("  version                   Show version and IPC protocol level");
 }
 
 fn cmd_contract(rest: &[String]) -> Result<(), AtlasError> {
@@ -86,8 +91,7 @@ fn cmd_contract(rest: &[String]) -> Result<(), AtlasError> {
             let path = rest
                 .get(1)
                 .map_or_else(|| PathBuf::from(".ssh-atlas/policy.yaml"), PathBuf::from);
-            let yaml = read_text_file(&path, "contract")?;
-            let policy = parse_policy_yaml(&yaml)?;
+            let policy = load_policy_with_extends(&path)?;
             println!(
                 "PASS contract '{}' (schema_version={}, hosts={}, read_only={}, preflight={})",
                 policy.name,
@@ -115,8 +119,7 @@ fn cmd_host(rest: &[String]) -> Result<(), AtlasError> {
                     AtlasError::new(ErrorCode::InvalidInput, "cannot resolve HOME/.ssh/config")
                 })?,
             };
-            let cfg = read_text_file(&path, "ssh config")?;
-            let entries = parse_ssh_config(&cfg)?;
+            let entries = parse_ssh_config_file(&path)?;
             let edges = build_hop_graph(&entries)?;
             println!("Hosts ({}):", entries.len());
             for entry in &entries {
@@ -144,8 +147,7 @@ fn cmd_host(rest: &[String]) -> Result<(), AtlasError> {
                     AtlasError::new(ErrorCode::InvalidInput, "cannot resolve HOME/.ssh/config")
                 })?,
             };
-            let cfg = read_text_file(&path, "ssh config")?;
-            let entries = parse_ssh_config(&cfg)?;
+            let entries = parse_ssh_config_file(&path)?;
             let edges = build_hop_graph(&entries)?;
             if edges.is_empty() {
                 println!("no ProxyJump edges");
@@ -179,6 +181,7 @@ fn validate_config_token(val: &str, label: &str) -> Result<(), AtlasError> {
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 fn cmd_host_add(args: &[String]) -> Result<(), AtlasError> {
     let mut alias = String::new();
     let mut hostname = String::new();
@@ -190,11 +193,16 @@ fn cmd_host_add(args: &[String]) -> Result<(), AtlasError> {
     let mut i = 0usize;
     while i < args.len() {
         let flag = args[i].as_str();
-        let next = args.get(i + 1).map_or("", String::as_str);
+        let next = args.get(i + 1).ok_or_else(|| {
+            AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!("missing value for flag '{flag}'"),
+            )
+        })?;
         match flag {
-            "--alias" => alias = next.to_string(),
-            "--hostname" => hostname = next.to_string(),
-            "--user" => user = next.to_string(),
+            "--alias" => alias.clone_from(next),
+            "--hostname" => hostname.clone_from(next),
+            "--user" => user.clone_from(next),
             "--port" => {
                 port = next.parse().map_err(|_| {
                     AtlasError::new(ErrorCode::InvalidInput, format!("invalid port '{next}'"))
@@ -206,8 +214,8 @@ fn cmd_host_add(args: &[String]) -> Result<(), AtlasError> {
                     ));
                 }
             }
-            "--jump" => jump = next.to_string(),
-            "--identity" => identity = next.to_string(),
+            "--jump" => jump.clone_from(next),
+            "--identity" => identity.clone_from(next),
             other => {
                 return Err(AtlasError::new(
                     ErrorCode::InvalidInput,
@@ -222,8 +230,37 @@ fn cmd_host_add(args: &[String]) -> Result<(), AtlasError> {
     ssh_atlas_transport::runner::validate_host_alias(&hostname)?;
     validate_config_token(&user, "user")?;
 
+    if !jump.is_empty() {
+        validate_config_token(&jump, "jump")?;
+        for hop in jump.split(',').map(str::trim) {
+            ssh_atlas_transport::runner::validate_host_alias(hop)?;
+        }
+    }
+    if !identity.is_empty() {
+        validate_config_token(&identity, "identity")?;
+    }
+
     let path = default_ssh_config_path()
         .ok_or_else(|| AtlasError::new(ErrorCode::InvalidInput, "cannot resolve ~/.ssh/config"))?;
+    if path.exists() {
+        let mut entries = parse_ssh_config_file(&path)?;
+        if entries.iter().any(|e| e.alias == alias) {
+            return Err(AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "SSH host alias '{alias}' already exists in {}",
+                    path.display()
+                ),
+            ));
+        }
+        if !jump.is_empty() {
+            let mut candidate = ssh_atlas_sshconfig::HostEntry::new(&alias);
+            candidate.proxy_jump = jump.split(',').map(|s| s.trim().to_string()).collect();
+            entries.push(candidate);
+            let _ = build_hop_graph(&entries)?;
+        }
+    }
+
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             AtlasError::new(
@@ -236,11 +273,9 @@ fn cmd_host_add(args: &[String]) -> Result<(), AtlasError> {
     let mut block =
         format!("\nHost {alias}\n  HostName {hostname}\n  User {user}\n  Port {port}\n");
     if !jump.is_empty() {
-        validate_config_token(&jump, "jump")?;
         let _ = writeln!(block, "  ProxyJump {jump}");
     }
     if !identity.is_empty() {
-        validate_config_token(&identity, "identity")?;
         let _ = writeln!(block, "  IdentityFile {identity}");
     }
     let mut file = fs::OpenOptions::new()
@@ -259,11 +294,21 @@ fn cmd_host_add(args: &[String]) -> Result<(), AtlasError> {
             format!("unable to append '{}': {err}", path.display()),
         )
     })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
     println!("Added SSH host '{alias}' to {}", path.display());
     Ok(())
 }
 
-fn cmd_audit(rest: &[String]) -> Result<(), AtlasError> {
+#[allow(clippy::too_many_lines)]
+fn cmd_audit(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
+    let default_log = workspace
+        .join(".ssh-atlas")
+        .join(".state")
+        .join("audit.jsonl");
     let sub = rest.first().map_or("selftest", String::as_str);
     match sub {
         "selftest" => {
@@ -287,10 +332,7 @@ fn cmd_audit(rest: &[String]) -> Result<(), AtlasError> {
             Ok(())
         }
         "verify" => {
-            let path = rest.get(1).map_or_else(
-                || PathBuf::from(".ssh-atlas/.state/audit.jsonl"),
-                PathBuf::from,
-            );
+            let path = rest.get(1).map_or(default_log, PathBuf::from);
             let count = verify_jsonl_file(&path)?;
             println!(
                 "PASS audit ledger '{}' verified ({count} entries)",
@@ -298,9 +340,128 @@ fn cmd_audit(rest: &[String]) -> Result<(), AtlasError> {
             );
             Ok(())
         }
+        "tail" => {
+            let mut host_filter: Option<String> = None;
+            let mut limit: usize = 20;
+            let mut path = default_log;
+            let mut i = 1usize;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--host" => {
+                        host_filter = rest.get(i + 1).cloned();
+                        i += 2;
+                    }
+                    "--last" => {
+                        limit = rest.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(20);
+                        i += 2;
+                    }
+                    "--file" => {
+                        if let Some(p) = rest.get(i + 1) {
+                            path = PathBuf::from(p);
+                        }
+                        i += 2;
+                    }
+                    other => {
+                        return Err(AtlasError::new(
+                            ErrorCode::InvalidInput,
+                            format!("unknown audit tail flag '{other}'"),
+                        ));
+                    }
+                }
+            }
+            let entries = read_tail_entries(&path, host_filter.as_deref(), limit)?;
+            for e in entries {
+                println!("{}", e.to_jsonl());
+            }
+            Ok(())
+        }
+        "export" => {
+            let mut since = String::new();
+            let mut path = default_log;
+            let mut i = 1usize;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--since" => {
+                        since = rest.get(i + 1).cloned().unwrap_or_default();
+                        i += 2;
+                    }
+                    "--file" => {
+                        if let Some(p) = rest.get(i + 1) {
+                            path = PathBuf::from(p);
+                        }
+                        i += 2;
+                    }
+                    other => {
+                        return Err(AtlasError::new(
+                            ErrorCode::InvalidInput,
+                            format!("unknown audit export flag '{other}'"),
+                        ));
+                    }
+                }
+            }
+            let entries = export_entries_since(&path, &since)?;
+            for e in entries {
+                println!("{}", e.to_jsonl());
+            }
+            Ok(())
+        }
         other => Err(AtlasError::new(
             ErrorCode::InvalidInput,
-            format!("unknown audit subcommand '{other}' (expected selftest | verify)"),
+            format!(
+                "unknown audit subcommand '{other}' (expected selftest | verify | tail | export)"
+            ),
+        )),
+    }
+}
+
+fn cmd_snapshot(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
+    let state = workspace.join(".ssh-atlas").join(".state");
+    let sub = rest.first().map_or("list", String::as_str);
+    match sub {
+        "list" => {
+            let snap_dir = state.join("snapshots");
+            if !snap_dir.exists() {
+                println!("no snapshots recorded yet");
+                return Ok(());
+            }
+            let mut found = 0usize;
+            for entry in fs::read_dir(&snap_dir)
+                .map_err(|err| AtlasError::new(ErrorCode::InvalidInput, format!("{err}")))?
+                .flatten()
+            {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if let Some(id) = name.strip_suffix(".meta") {
+                    if let Ok(meta) = fs::read_to_string(entry.path()) {
+                        let summary = meta.lines().collect::<Vec<_>>().join(" ");
+                        println!("{id}: {summary}");
+                        found += 1;
+                    }
+                }
+            }
+            if found == 0 {
+                println!("no snapshots recorded yet");
+            }
+            Ok(())
+        }
+        "show" => {
+            let id = rest.get(1).ok_or_else(|| {
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    "usage: ssh-atlas snapshot show <snapshot_id>",
+                )
+            })?;
+            let (rec, bytes) = load_persisted_snapshot(&state, id)?;
+            println!(
+                "snapshot_id={} host={} path={} sha256={} captured_at={}",
+                rec.snapshot_id, rec.host, rec.remote_path, rec.sha256, rec.captured_at
+            );
+            println!("---");
+            print!("{}", String::from_utf8_lossy(&bytes));
+            Ok(())
+        }
+        other => Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("unknown snapshot subcommand '{other}' (expected list | show)"),
         )),
     }
 }
@@ -398,6 +559,7 @@ fn run(args: &[String]) -> Result<(), AtlasError> {
     reject_forbidden_flags(args)?;
     let cmd = args.first().map_or("help", String::as_str);
     let rest = if args.len() > 1 { &args[1..] } else { &[] };
+    let ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     match cmd {
         "version" | "--version" | "-V" => {
             println!("ssh-atlas {ATLAS_VERSION} (ipc_protocol={PROTOCOL_VERSION})");
@@ -408,29 +570,35 @@ fn run(args: &[String]) -> Result<(), AtlasError> {
             println!("  ipc_protocol: {PROTOCOL_VERSION}");
             println!("  ipc_endpoint: {}", current_endpoint());
             println!("  os:           {}/{}", env::consts::OS, env::consts::ARCH);
+            if let Some(cfg) = default_ssh_config_path() {
+                match parse_ssh_config_file(&cfg) {
+                    Ok(entries) => println!("  ssh_config:   OK ({} entries)", entries.len()),
+                    Err(_) => println!("  ssh_config:   missing or unreadable ({})", cfg.display()),
+                }
+            }
+            let audit_path = ws.join(".ssh-atlas").join(".state").join("audit.jsonl");
+            if audit_path.exists() {
+                match verify_jsonl_file(&audit_path) {
+                    Ok(n) => println!("  audit_ledger: OK ({n} entries)"),
+                    Err(err) => println!("  audit_ledger: FAIL ({err})"),
+                }
+            } else {
+                println!("  audit_ledger: not initialized yet");
+            }
         }
         "contract" => cmd_contract(rest)?,
         "host" => cmd_host(rest)?,
-        "probe" => {
-            let ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            probe_cmd::cmd_probe(rest, &ws)?;
-        }
+        "probe" => probe_cmd::cmd_probe(rest, &ws)?,
         "mcp" => cmd_mcp(rest)?,
         "preflight" => cmd_preflight(rest)?,
-        "audit" => cmd_audit(rest)?,
+        "audit" => cmd_audit(rest, &ws)?,
+        "snapshot" => cmd_snapshot(rest, &ws)?,
         "fleet" => cmd_fleet(rest)?,
         "forward" => extras_cmd::cmd_forward(rest)?,
-        "multiexec" => {
-            let ws = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            extras_cmd::cmd_multiexec(rest, &ws)?;
-        }
+        "multiexec" => extras_cmd::cmd_multiexec(rest, &ws)?,
         "key" => extras_cmd::cmd_key(rest)?,
         "redact-selftest" => cmd_redact_selftest(),
-        "daemon" => {
-            println!(
-                "ssh-atlas daemon: core modules ready; pending tokio/russh live socket wiring."
-            );
-        }
+        "daemon" => daemon_cmd::cmd_daemon(rest, &ws)?,
         "help" | "--help" | "-h" => print_help(),
         other => {
             return Err(AtlasError::new(
@@ -458,12 +626,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_plaintext_password_flag() {
-        let args = vec!["host".to_string(), "--password=secret".to_string()];
-        assert_eq!(
-            reject_forbidden_flags(&args).unwrap_err().code,
-            ErrorCode::InvalidInput
-        );
+    fn rejects_plaintext_secret_flags() {
+        for flag in [
+            "--password=secret",
+            "--passphrase=x",
+            "--private-key=/tmp/k",
+            "--secret=s",
+            "--token=t",
+        ] {
+            let args = vec!["host".to_string(), flag.to_string()];
+            assert_eq!(
+                reject_forbidden_flags(&args).unwrap_err().code,
+                ErrorCode::InvalidInput
+            );
+        }
     }
 
     #[test]

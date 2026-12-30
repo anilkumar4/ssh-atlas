@@ -121,14 +121,35 @@ impl fmt::Display for AtlasError {
 
 impl std::error::Error for AtlasError {}
 
+/// Returns current Unix epoch timestamp in seconds (`0` if system clock precedes epoch).
+#[must_use]
+pub fn unix_now_secs() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Validates that `s` is a 64-character hexadecimal SHA-256 digest.
+///
+/// # Errors
+/// Returns [`AtlasError`] with [`ErrorCode::InvalidInput`] if empty, wrong length,
+/// or contains non-hex characters.
+pub fn validate_sha256_hex(s: &str) -> Result<(), AtlasError> {
+    let trimmed = s.strip_prefix("sha256:").unwrap_or(s);
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("invalid SHA-256 digest '{s}' (expected 64 hex chars)"),
+        ));
+    }
+    Ok(())
+}
+
 /// Returns a real ISO-8601 UTC timestamp string (`YYYY-MM-DDTHH:MM:SSZ`) with zero external crates.
 #[must_use]
 pub fn utc_now_iso8601() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    unix_secs_to_iso8601(secs)
+    unix_secs_to_iso8601(unix_now_secs())
 }
 
 /// Converts Unix epoch seconds to `YYYY-MM-DDTHH:MM:SSZ` (Howard Hinnant civil-from-days algorithm).

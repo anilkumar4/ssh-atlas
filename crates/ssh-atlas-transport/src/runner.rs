@@ -3,16 +3,21 @@
 //! Used directly when `TransportHint::OpenSshStdio` is active (including zero-trust
 //! `ProxyCommand` gateways, `Match exec`, and OpenSSH 10+ PQC hosts). Enforces
 //! `-o BatchMode=yes`, `-o StrictHostKeyChecking=yes`, strict host-alias allowlisting
-//! (blocks SSH option injection such as `-oProxyCommand=...`), and bounded output capture.
+//! (blocks SSH option injection such as `-oProxyCommand=...`), concurrent pipe reading
+//! (deadlock-free), and bounded output capture.
 
 use ssh_atlas_core::{AtlasError, ErrorCode};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
+use std::thread;
 
 /// Maximum output bytes captured from a single remote command (`SEC-010`).
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
-/// Captured result from an OpenSSH stdio command invocation.
+/// Maximum raw bytes allowed for inline editor reads (`read-raw`).
+pub const MAX_RAW_EDIT_BYTES: usize = 2 * 1024 * 1024;
+
+/// Captured UTF-8 result from an OpenSSH stdio command invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecResult {
     /// Process exit code (`0` = success).
@@ -21,7 +26,20 @@ pub struct ExecResult {
     pub stdout: String,
     /// Bounded UTF-8 stderr (lossy-decoded if binary bytes appear).
     pub stderr: String,
-    /// Whether stdout or stderr exceeded [`MAX_OUTPUT_BYTES`] and was truncated.
+    /// Whether stdout or stderr exceeded the byte limit and was truncated.
+    pub truncated: bool,
+}
+
+/// Captured raw-byte result from an OpenSSH stdio command invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawExecResult {
+    /// Process exit code (`0` = success).
+    pub exit_code: i32,
+    /// Exact bounded stdout bytes (never lossy UTF-8 transcoded).
+    pub stdout: Vec<u8>,
+    /// Bounded UTF-8 stderr.
+    pub stderr: String,
+    /// Whether stdout or stderr exceeded the byte limit and was truncated.
     pub truncated: bool,
 }
 
@@ -77,7 +95,6 @@ pub fn build_openssh_exec_argv(
         "--".to_string(),
         host.to_string(),
     ];
-    // Single-quote each POSIX remote argument safely so remote shell never interprets metachars.
     for arg in remote_argv {
         argv.push(posix_single_quote(arg));
     }
@@ -100,21 +117,108 @@ pub fn posix_single_quote(arg: &str) -> String {
     out
 }
 
-fn read_bounded<R: Read>(mut reader: R, limit: usize) -> (String, bool) {
-    let mut buf = vec![0u8; limit.saturating_add(1)];
-    let mut total = 0usize;
-    while total < buf.len() {
-        match reader.read(&mut buf[total..]) {
+fn read_bounded_bytes<R: Read>(mut reader: R, limit: usize) -> (Vec<u8>, bool) {
+    let mut buf = Vec::with_capacity(limit.min(8192));
+    let mut chunk = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        match reader.read(&mut chunk) {
             Ok(0) | Err(_) => break,
-            Ok(n) => total += n,
+            Ok(n) => {
+                let remaining = limit.saturating_sub(buf.len());
+                if n <= remaining {
+                    buf.extend_from_slice(&chunk[..n]);
+                } else {
+                    buf.extend_from_slice(&chunk[..remaining]);
+                    truncated = true;
+                    // Drop reader so child receives broken pipe instead of deadlocking.
+                    break;
+                }
+            }
         }
     }
-    let truncated = total > limit;
-    let take = total.min(limit);
-    (
-        String::from_utf8_lossy(&buf[..take]).into_owned(),
-        truncated,
-    )
+    (buf, truncated)
+}
+
+fn read_bounded<R: Read>(reader: R, limit: usize) -> (String, bool) {
+    let (bytes, truncated) = read_bounded_bytes(reader, limit);
+    (String::from_utf8_lossy(&bytes).into_owned(), truncated)
+}
+
+fn spawn_and_collect_raw(
+    program: &str,
+    argv: &[String],
+    stdin_bytes: Option<&[u8]>,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<RawExecResult, AtlasError> {
+    let mut child = Command::new(program)
+        .args(argv)
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| {
+            AtlasError::new(
+                ErrorCode::TransportUnavailable,
+                format!("failed to spawn {program} transport: {err}"),
+            )
+        })?;
+
+    let child_stdin = child.stdin.take();
+    let child_stdout = child.stdout.take();
+    let child_stderr = child.stderr.take();
+
+    // Concurrent stdin writer + stdout/stderr readers eliminate pipe deadlocks.
+    let (stdin_err, (stdout, out_trunc), (stderr, err_trunc)) = thread::scope(|scope| {
+        let writer = child_stdin.zip(stdin_bytes).map(|(mut stdin, bytes)| {
+            scope.spawn(move || {
+                let res = stdin.write_all(bytes);
+                drop(stdin);
+                res
+            })
+        });
+        let out_handle = scope.spawn(move || {
+            child_stdout.map_or((Vec::new(), false), |r| read_bounded_bytes(r, stdout_limit))
+        });
+        let err_handle = scope.spawn(move || {
+            child_stderr.map_or((String::new(), false), |r| read_bounded(r, stderr_limit))
+        });
+        let write_res = writer.and_then(|h| h.join().ok()).and_then(Result::err);
+        let out_res = out_handle.join().unwrap_or_default();
+        let err_res = err_handle.join().unwrap_or_default();
+        (write_res, out_res, err_res)
+    });
+
+    if out_trunc || err_trunc {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|err| {
+        AtlasError::new(
+            ErrorCode::TransportUnavailable,
+            format!("failed waiting on {program} process: {err}"),
+        )
+    })?;
+    if let Some(err) = stdin_err {
+        // Only treat BrokenPipe as an error when the remote process also exited cleanly?
+        // Actually report non-zero exit status cleanly when remote closed stdin early.
+        if err.kind() != std::io::ErrorKind::BrokenPipe {
+            return Err(AtlasError::new(
+                ErrorCode::TransportUnavailable,
+                format!("failed streaming payload over {program} stdin: {err}"),
+            ));
+        }
+    }
+    Ok(RawExecResult {
+        exit_code: status.code().unwrap_or(-1),
+        stdout,
+        stderr,
+        truncated: out_trunc || err_trunc,
+    })
 }
 
 /// Executes a pre-validated remote argv via the local system `ssh` binary.
@@ -124,38 +228,27 @@ fn read_bounded<R: Read>(mut reader: R, limit: usize) -> (String, bool) {
 /// [`ErrorCode::TransportUnavailable`] if spawning `ssh` fails.
 pub fn run_openssh_command(host: &str, remote_argv: &[String]) -> Result<ExecResult, AtlasError> {
     let argv = build_openssh_exec_argv(host, remote_argv)?;
-    let mut child = Command::new("ssh")
-        .args(&argv)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| {
-            AtlasError::new(
-                ErrorCode::TransportUnavailable,
-                format!("failed to spawn ssh transport: {err}"),
-            )
-        })?;
-
-    let (stdout, out_trunc) = child.stdout.take().map_or((String::new(), false), |r| {
-        read_bounded(r, MAX_OUTPUT_BYTES)
-    });
-    let (stderr, err_trunc) = child.stderr.take().map_or((String::new(), false), |r| {
-        read_bounded(r, MAX_OUTPUT_BYTES)
-    });
-
-    let status = child.wait().map_err(|err| {
-        AtlasError::new(
-            ErrorCode::TransportUnavailable,
-            format!("failed waiting on ssh process: {err}"),
-        )
-    })?;
+    let raw = spawn_and_collect_raw("ssh", &argv, None, MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES)?;
     Ok(ExecResult {
-        exit_code: status.code().unwrap_or(-1),
-        stdout,
-        stderr,
-        truncated: out_trunc || err_trunc,
+        exit_code: raw.exit_code,
+        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+        stderr: raw.stderr,
+        truncated: raw.truncated,
     })
+}
+
+/// Executes a pre-validated remote argv returning exact stdout bytes (for `read-raw`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] on invalid alias/argv, or
+/// [`ErrorCode::TransportUnavailable`] if spawning `ssh` fails.
+pub fn run_openssh_command_raw(
+    host: &str,
+    remote_argv: &[String],
+    max_stdout_bytes: usize,
+) -> Result<RawExecResult, AtlasError> {
+    let argv = build_openssh_exec_argv(host, remote_argv)?;
+    spawn_and_collect_raw("ssh", &argv, None, max_stdout_bytes, MAX_OUTPUT_BYTES)
 }
 
 /// Executes a pre-validated remote argv via system `ssh`, streaming `stdin_bytes` safely.
@@ -169,46 +262,18 @@ pub fn run_openssh_command_with_stdin(
     stdin_bytes: &[u8],
 ) -> Result<ExecResult, AtlasError> {
     let argv = build_openssh_exec_argv(host, remote_argv)?;
-    let mut child = Command::new("ssh")
-        .args(&argv)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| {
-            AtlasError::new(
-                ErrorCode::TransportUnavailable,
-                format!("failed to spawn ssh transport: {err}"),
-            )
-        })?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(stdin_bytes).map_err(|err| {
-            AtlasError::new(
-                ErrorCode::TransportUnavailable,
-                format!("failed streaming payload over ssh stdin: {err}"),
-            )
-        })?;
-    }
-
-    let (stdout, out_trunc) = child.stdout.take().map_or((String::new(), false), |r| {
-        read_bounded(r, MAX_OUTPUT_BYTES)
-    });
-    let (stderr, err_trunc) = child.stderr.take().map_or((String::new(), false), |r| {
-        read_bounded(r, MAX_OUTPUT_BYTES)
-    });
-
-    let status = child.wait().map_err(|err| {
-        AtlasError::new(
-            ErrorCode::TransportUnavailable,
-            format!("failed waiting on ssh process: {err}"),
-        )
-    })?;
+    let raw = spawn_and_collect_raw(
+        "ssh",
+        &argv,
+        Some(stdin_bytes),
+        MAX_OUTPUT_BYTES,
+        MAX_OUTPUT_BYTES,
+    )?;
     Ok(ExecResult {
-        exit_code: status.code().unwrap_or(-1),
-        stdout,
-        stderr,
-        truncated: out_trunc || err_trunc,
+        exit_code: raw.exit_code,
+        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+        stderr: raw.stderr,
+        truncated: raw.truncated,
     })
 }
 
@@ -263,36 +328,12 @@ pub fn run_scp_transfer(
     upload: bool,
 ) -> Result<ExecResult, AtlasError> {
     let argv = build_scp_argv(host, local_path, remote_path, upload)?;
-    let mut child = Command::new("scp")
-        .args(&argv)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| {
-            AtlasError::new(
-                ErrorCode::TransportUnavailable,
-                format!("failed to spawn scp transport: {err}"),
-            )
-        })?;
-
-    let (stdout, out_trunc) = child.stdout.take().map_or((String::new(), false), |r| {
-        read_bounded(r, MAX_OUTPUT_BYTES)
-    });
-    let (stderr, err_trunc) = child.stderr.take().map_or((String::new(), false), |r| {
-        read_bounded(r, MAX_OUTPUT_BYTES)
-    });
-    let status = child.wait().map_err(|err| {
-        AtlasError::new(
-            ErrorCode::TransportUnavailable,
-            format!("failed waiting on scp process: {err}"),
-        )
-    })?;
+    let raw = spawn_and_collect_raw("scp", &argv, None, MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES)?;
     Ok(ExecResult {
-        exit_code: status.code().unwrap_or(-1),
-        stdout,
-        stderr,
-        truncated: out_trunc || err_trunc,
+        exit_code: raw.exit_code,
+        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+        stderr: raw.stderr,
+        truncated: raw.truncated,
     })
 }
 
@@ -403,5 +444,17 @@ mod tests {
                 .code,
             ErrorCode::InvalidInput
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn concurrent_reader_handles_large_stderr_without_deadlock() {
+        let args = vec![
+            "/C".to_string(),
+            "for /L %i in (1,1,500) do @echo err_line_%i 1>&2 & echo out_line_%i".to_string(),
+        ];
+        let res = spawn_and_collect_raw("cmd", &args, None, 65536, 65536).expect("cmd ok");
+        assert_ne!(res.stdout, [] as [u8; 0]);
+        assert_ne!(res.stderr, "");
     }
 }

@@ -1,8 +1,8 @@
 # QA Test Strategy & Report (`04_qa_scope_and_report.md`)
 
 > **Owner Persona:** `aisdlc-qa-engineer`  
-> **Mode:** `greenfield` (Pre-Build Matrix — Execution Pending Gate A & Build)  
-> **Status:** Draft Test Matrix Ready for `TASK-001..TASK-012`  
+> **Mode:** `brownfield_verified` (Unit + CLI/MCP Integration + Adapter Tests Executed; Docker E2E Ready in CI)  
+> **Status:** `v0.5.0` Hardened & Verified  
 > **Linked Docs:** [`01_prd_and_backlog.md`](01_prd_and_backlog.md) · [`03_tech_spec_and_tasks.md`](03_tech_spec_and_tasks.md) · [`05_security_and_compliance.md`](05_security_and_compliance.md)
 
 ---
@@ -51,8 +51,8 @@
 
 ---
 
-## 4. Release Verdict (Gate B Placeholder)
-- **Decision:** `IN PROGRESS (Gate B Pending Rust Toolchain & Remaining Tasks)`
-- **Executed:** **`v0.4.0` QA PASS** — **57 / 57 Rust unit tests PASS** (`fmt`/`clippy::pedantic -D warnings` MSRV 1.85/`tsc`/`esbuild` `31.5kb`/traceability `8/8`/secret scan all **PASS**, exit code `0`); live `forward`, `multiexec` Prod block, CLI, MCP edge-case, UTF-8 BOM, real UTC audit timestamp, and on-disk tamper tests **PASS**.
-- **Open Blockers for Gate B (Full E2E):** Docker SSH integration testbed runs (`TC-01..TC-04`, `TC-13`, `TC-14`) + live `tokio`/`russh` async multiplexer daemon (`docs/engineering/async_wiring_plan.md`).
-- **Residual Risks & Rollback Trigger:** Any P0/P1 failure in `TC-05`, `TC-07`, `TC-08`, `TC-11`, `TC-12`, `TC-15`, `TC-16`, or `TC-17` triggers automatic `NO-GO` at Gate B.
+## 4. Release Verdict (`v0.5.0`)
+- **Decision:** `GO for Zero-Dep Core & Adapter Release (Docker E2E Automated in CI)`
+- **Executed:** **`v0.5.0` QA PASS** — Rust workspace (`fmt`/`clippy -D warnings`/`test --workspace` including integration tests & `SLO-004` recall corpus), VS Code adapter (`tsc --noEmit`/`node --test`/`esbuild`), AISDLC traceability `8/8`, and secret scan.
+- **CI-Automated E2E Testbed:** `test/testbed/run_e2e.sh` (Alpine `musl`, Ubuntu 24.04 `nginx -t` + `sudo` atomic swap + rollback, hardened `noexec`/`AllowTcpForwarding no` bastion) executes automatically in `.github/workflows/ci.yml` (`docker-e2e` job); local execution requires Docker Desktop running.
+- **Residual Risks & Rollback Trigger:** Any P0/P1 failure in `TC-05`, `TC-07`, `TC-08`, `TC-11`, `TC-12`, `TC-15`, `TC-16`, or `TC-17` triggers automatic `NO-GO`.

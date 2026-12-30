@@ -18,10 +18,12 @@ ssh-atlas-sshconfig = { path = "../ssh-atlas-sshconfig" }
 ssh-atlas-transport = { path = "../ssh-atlas-transport" }
 ssh-atlas-contract = { path = "../ssh-atlas-contract" }
 ssh-atlas-audit = { path = "../ssh-atlas-audit" }
+ssh-atlas-approval = { path = "../ssh-atlas-approval" }
 ssh-atlas-fleet = { path = "../ssh-atlas-fleet" }
 ssh-atlas-preflight = { path = "../ssh-atlas-preflight" }
 ssh-atlas-probe = { path = "../ssh-atlas-probe" }
 ssh-atlas-redact = { path = "../ssh-atlas-redact" }
+ssh-atlas-snapshot = { path = "../ssh-atlas-snapshot" }
 ssh-atlas-mcp = { path = "../ssh-atlas-mcp" }
 
 [lints]

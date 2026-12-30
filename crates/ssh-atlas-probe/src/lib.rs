@@ -128,6 +128,60 @@ pub fn build_container_list_argv(runtime: ContainerRuntime) -> Vec<String> {
     ]
 }
 
+/// Builds a safe argv invocation for tailing container logs (`docker` or `podman`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `container_id` fails allowlist validation or `tail == 0`.
+pub fn build_container_logs_argv(
+    runtime: ContainerRuntime,
+    container_id: &str,
+    tail: u32,
+) -> Result<Vec<String>, AtlasError> {
+    validate_identifier(container_id, "container")?;
+    if tail == 0 {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            "container log tail lines must be >= 1",
+        ));
+    }
+    let bin = match runtime {
+        ContainerRuntime::Docker => "docker",
+        ContainerRuntime::Podman => "podman",
+    };
+    Ok(vec![
+        bin.to_string(),
+        "logs".to_string(),
+        "--tail".to_string(),
+        tail.clamp(1, 5000).to_string(),
+        "--".to_string(),
+        container_id.to_string(),
+    ])
+}
+
+/// Builds a safe POSIX argv returning detailed file metadata (mode, links, uid, gid, size, name/symlink).
+#[must_use]
+pub fn build_fs_list_detailed_argv(remote_path: &str) -> Vec<String> {
+    vec![
+        "ls".to_string(),
+        "-la".to_string(),
+        "--".to_string(),
+        remote_path.to_string(),
+    ]
+}
+
+/// Builds a safe POSIX script using positional argv (`$1` = target, `$2` = backup, `$3` = `timeout_sec`)
+/// that arms a background auto-revert timer if the marker file `$4` is not removed before timeout.
+#[must_use]
+pub fn build_dead_man_arm_argv() -> Vec<String> {
+    vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        "nohup /bin/sh -c 'sleep \"$3\"; if [ -f \"$4\" ]; then cp -pf -- \"$2\" \"$1\"; rm -f -- \"$4\"; (command -v sshd >/dev/null 2>&1 && sshd -t -f \"$1\" && (systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || service ssh reload 2>/dev/null || true)) >/dev/null 2>&1; fi' _ \"$1\" \"$2\" \"$3\" \"$4\" >/dev/null 2>&1 & echo $!"
+            .to_string(),
+        "_".to_string(),
+    ]
+}
+
 /// Builds a safe POSIX script using positional argv (`$1`) for atomic `sudo` temp staging (`REQ-007`, `SEC-004`).
 ///
 /// Never interpolates `remote_path` into the shell command text.

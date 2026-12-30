@@ -26,17 +26,28 @@ jobs:
       - run: cargo test --workspace
 
   security-audit:
-    name: Supply-chain & traceability checks
+    name: Supply-chain & secret hygiene checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Secret hygiene scan
+        run: |
+          if grep -rnE 'BEGIN (RSA|OPENSSH|EC|DSA|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16}' \
+            --exclude-dir=.git --exclude-dir=target --exclude-dir=node_modules \
+            --exclude='*.md' --exclude='*.lock' crates/ adapters/ .ssh-atlas/ test/ scripts/; then
+            echo "Checking matches are limited to synthetic unit tests..."
+            ! grep -rnE 'BEGIN (RSA|OPENSSH|EC|DSA|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16}' \
+              --exclude-dir=.git --exclude-dir=target --exclude-dir=node_modules \
+              --exclude='*.md' --exclude='*.lock' crates/ adapters/ .ssh-atlas/ test/ scripts/ \
+              | grep -v 'ssh-atlas-redact' | grep -v 'run_e2e.sh' | grep -v 'run_qa_checks.ps1'
+          fi
       - run: cargo install cargo-audit cargo-deny --locked
       - run: cargo audit
       - run: cargo deny check licenses advisories
 
   vscode-adapter:
-    name: VS Code / Open VSX adapter typecheck & bundle
+    name: VS Code / Open VSX adapter typecheck, test & bundle
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -46,6 +57,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install
+      - run: npm ci
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
+      - run: npm audit --omit=dev
+
+  docker-e2e:
+    name: Docker SSH Matrix E2E (Alpine, Ubuntu nginx, hardened bastion)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --bin ssh-atlas
+      - name: Run SSH E2E matrix
+        run: bash test/testbed/run_e2e.sh

@@ -134,13 +134,18 @@ allow_exceptions: false
 
 ---
 
-## 5. Implemented `v0.3.0` Extensions (Zero-Dep Phase 1 Live Build)
-- `crates/ssh-atlas-transport/src/runner.rs`: Hardened `ssh`/`scp` argv builders (`BatchMode=yes`, `StrictHostKeyChecking=yes`, `ForwardAgent=no`, option-injection blocker, POSIX single-quoting, 64 KiB output cap, stdin streaming).
-- `crates/ssh-atlas-probe/src/os_detect.rs`: Portable OS/init auto-detection (`LinuxSystemd`, `LinuxOpenRc`, `LinuxMinimal`, `MacOs`, `Bsd`, `Windows`).
-- `crates/ssh-atlas-audit/src/persist.rs`: Fsync'd append-only JSONL ledger + on-disk tamper detection (`verify_jsonl_file`), with UTF-8 BOM tolerance across `sshconfig`, `contract`, and `audit`.
-- `crates/ssh-atlas-mcp/src/protocol.rs` + `crates/ssh-atlas/src/mcp_runtime.rs`: Live stdio JSON-RPC 2.0 MCP server (`initialize`, `ping`, `tools/list`, `tools/call`) wired to contracts, preflight, redaction, and persistent audit ledger.
-- `crates/ssh-atlas/src/probe_cmd.rs`: Live `probe detect|fs|read|write|upload|download|units|journal|containers|ports` CLI (`write` runs contract → SHA-256 drift lock → same-dir `mktemp` → preflight → atomic `mv` → audit).
-- `adapters/vscode-open-vsx/` (`v0.3.0`): Env-grouped sessions (`Prod`/`Staging`/`Dev`), `Connect to Host`, `Add New SSH Host`, `Install SSH Key`, `sshatlas://` `FileSystemProvider` for safe `Ctrl+S` editing, Upload/Download, OS badge, and live X-Ray.
+## 5. Implemented `v0.5.0` Hardening & Full Surface (Zero-Dep Core)
+- `crates/ssh-atlas-transport/src/runner.rs`: Concurrent deadlock-free stdin/stdout/stderr collection, raw-byte `read-raw` (2 MiB cap), child kill on truncation, hardened `ssh`/`scp` argv builders (`BatchMode=yes`, `StrictHostKeyChecking=yes`, `ForwardAgent=no`).
+- `crates/ssh-atlas-sshconfig/src/lib.rs`: Recursive `Include` expansion (cycle-guarded), `Host *` default inheritance, and properly scoped `Match exec` handling.
+- `crates/ssh-atlas-contract/src/lib.rs`: `extends` inheritance (parent key blocks cannot be weakened), inline `#` comment support, `.env`/`*.key`/`.aws/credentials`/`.pgpass`/`/etc/gshadow` read blocking, and `/etc/sudoers.d/**` preflight rule in `.ssh-atlas/policy.yaml`.
+- `crates/ssh-atlas-preflight/src/lib.rs`: Path normalization before validator/lockout matching + `apachectl -t` validator (`REQ-006`).
+- `crates/ssh-atlas-redact/src/lib.rs`: Expanded secret coverage (`ASIA*`, `gho_`/`ghu_`/`ghs_`/`ghr_`, `xoxp-`/`xoxa-`/`xoxr-`/`xoxs-`, `npm_`, `pypi-`, URL creds, YAML/JSON/multi-env secrets), case-insensitive closing-tag neutralization, and `SLO-004` recall corpus test.
+- `crates/ssh-atlas-snapshot/src/lib.rs`: Disk persistence (`persist_snapshot`/`load_persisted_snapshot`), LCS unified diff, wired into `probe write`, `probe rollback`, `snapshot list|show`, and MCP.
+- `crates/ssh-atlas-audit/src/persist.rs`: Atomic cross-process `.lock` file (with Windows delete-pending retry), O(1) tail seek on append, `\uXXXX` decode round-trip, `audit tail` & `audit export`.
+- `crates/ssh-atlas-mcp/src/protocol.rs` + `crates/ssh-atlas/src/mcp_runtime.rs`: Structural RFC 8259 JSON-RPC 2.0 parser, accurate schemas & live dispatch for **all 18 typed tools**, fail-closed contract enforcement, single-use diff-hash-bound `ApprovalBroker`.
+- `crates/ssh-atlas/src/daemon_cmd.rs`: Local zero-TCP IPC daemon (`start|status|restart|stop`, Unix socket `0600` in `0700` dir on Linux/macOS).
+- `test/testbed/`: Real OpenSSH Docker Compose E2E matrix (`Dockerfile.alpine`, `Dockerfile.ubuntu` w/ `nginx`, hardened `noexec`/`AllowTcpForwarding no` bastion, `run_e2e.sh`).
+- `adapters/vscode-open-vsx/` (`v0.5.0`): `helpers.ts` + `node --test` suite, `vscode.Uri.from()`, raw-buffer `readFile`, cached `stat()`, `onDidCloseTerminal` cleanup, fail-closed `MultiExec` confirmation.
 
 ---
 

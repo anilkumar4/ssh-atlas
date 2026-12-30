@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-binaries:
+    name: Build static binary (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            ext: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: ".exe"
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            ext: ""
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --bin ssh-atlas --target ${{ matrix.target }}
+      - name: Package binary + SHA-256
+        shell: bash
+        run: |
+          mkdir -p dist
+          BIN="target/${{ matrix.target }}/release/ssh-atlas${{ matrix.ext }}"
+          OUT="dist/ssh-atlas-${GITHUB_REF_NAME}-${{ matrix.target }}${{ matrix.ext }}"
+          cp "$BIN" "$OUT"
+          (cd dist && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssh-atlas-${{ matrix.target }}
+          path: dist/*
+
+  build-vsix:
+    name: Build Open VSX / VS Code VSIX
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: adapters/vscode-open-vsx
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx --yes @vscode/vsce package --no-dependencies
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssh-atlas-vsix
+          path: adapters/vscode-open-vsx/*.vsix
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-binaries, build-vsix]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

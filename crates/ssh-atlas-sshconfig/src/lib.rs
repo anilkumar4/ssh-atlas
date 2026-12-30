@@ -1,11 +1,13 @@
 //! OpenSSH configuration parser and bastion hop graph builder (`TASK-002`, `REQ-003`, `REQ-008`).
 //!
 //! Supports `Host`, `HostName`, `User`, `Port`, `ProxyJump`, `ProxyCommand`,
-//! `IdentityFile`, `IdentitiesOnly`, `StrictHostKeyChecking`, and `Include` metadata,
-//! while explicitly detecting wildcard patterns and cyclic `ProxyJump` chains.
+//! `IdentityFile`, `IdentitiesOnly`, `StrictHostKeyChecking`, `Match`, and
+//! recursive `Include` expansion (with cycle guard) plus `Host *` default inheritance.
 
 use ssh_atlas_core::{AtlasError, ErrorCode};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Resolved transport hint inferred from an OpenSSH host block (`ADR-003`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,17 +87,148 @@ pub struct HopEdge {
     pub via: String,
 }
 
-/// Parses OpenSSH config text into ordered [`HostEntry`] definitions.
+/// Parses an OpenSSH config file from disk, expanding `Include` globs safely.
+///
+/// # Errors
+/// Returns [`AtlasError`] if `path` cannot be read or any included file has invalid syntax.
+pub fn parse_ssh_config_file(path: &Path) -> Result<Vec<HostEntry>, AtlasError> {
+    let mut visited = BTreeSet::new();
+    let mut entries = Vec::new();
+    parse_file_recursive(path, &mut visited, &mut entries)?;
+    apply_wildcard_defaults(&mut entries);
+    Ok(entries)
+}
+
+fn parse_file_recursive(
+    path: &Path,
+    visited: &mut BTreeSet<String>,
+    out: &mut Vec<HostEntry>,
+) -> Result<(), AtlasError> {
+    let canon = path.canonicalize().map_or_else(
+        |_| path.to_string_lossy().into_owned(),
+        |p| p.to_string_lossy().into_owned(),
+    );
+    if !visited.insert(canon) {
+        return Ok(());
+    }
+    let raw = fs::read_to_string(path).map_err(|err| {
+        AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("unable to read ssh config '{}': {err}", path.display()),
+        )
+    })?;
+    let parsed = parse_ssh_config_raw(&raw)?;
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut seen_includes = BTreeSet::new();
+    for entry in &parsed {
+        for inc in &entry.include_refs {
+            if seen_includes.insert(inc.clone()) {
+                for inc_path in expand_include_pattern(inc, base_dir) {
+                    if inc_path.is_file() {
+                        parse_file_recursive(&inc_path, visited, out)?;
+                    }
+                }
+            }
+        }
+    }
+    // Also handle top-level Include lines when no Host stanzas follow in this file.
+    for line in raw.lines() {
+        let trimmed = strip_inline_comment(line).trim();
+        if let Some((k, v)) = split_directive(trimmed) {
+            if k.eq_ignore_ascii_case("include") && seen_includes.insert(v.trim().to_string()) {
+                for inc_path in expand_include_pattern(v.trim(), base_dir) {
+                    if inc_path.is_file() {
+                        parse_file_recursive(&inc_path, visited, out)?;
+                    }
+                }
+            }
+        }
+    }
+    out.extend(parsed);
+    Ok(())
+}
+
+fn expand_include_pattern(pattern: &str, base_dir: &Path) -> Vec<PathBuf> {
+    let expanded = if let Some(rest) = pattern.strip_prefix("~/") {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap_or_default();
+        PathBuf::from(home).join(rest)
+    } else if Path::new(pattern).is_absolute() {
+        PathBuf::from(pattern)
+    } else {
+        base_dir.join(pattern)
+    };
+    let s = expanded.to_string_lossy();
+    if !s.contains('*') {
+        return vec![expanded];
+    }
+    let Some(parent) = expanded.parent() else {
+        return Vec::new();
+    };
+    let Some(file_pat) = expanded.file_name().and_then(|n| n.to_str()) else {
+        return Vec::new();
+    };
+    let Ok(rd) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut matches: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| simple_wildcard_match(file_pat, n))
+        })
+        .collect();
+    matches.sort();
+    matches
+}
+
+fn simple_wildcard_match(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let mut rest = text;
+    for (idx, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            continue;
+        }
+        if idx == 0 {
+            let Some(after) = rest.strip_prefix(part) else {
+                return false;
+            };
+            rest = after;
+        } else if idx == parts.len() - 1 {
+            return rest.ends_with(part);
+        } else if let Some(pos) = rest.find(part) {
+            rest = &rest[pos + part.len()..];
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// Parses OpenSSH config text into ordered [`HostEntry`] definitions, inheriting `Host *` defaults.
 ///
 /// # Errors
 /// Returns [`AtlasError`] with [`ErrorCode::InvalidInput`] if a `Port` directive
 /// is non-numeric or zero.
 pub fn parse_ssh_config(input: &str) -> Result<Vec<HostEntry>, AtlasError> {
+    let mut entries = parse_ssh_config_raw(input)?;
+    apply_wildcard_defaults(&mut entries);
+    Ok(entries)
+}
+
+fn parse_ssh_config_raw(input: &str) -> Result<Vec<HostEntry>, AtlasError> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut entries: Vec<HostEntry> = Vec::new();
     let mut current_indices: Vec<usize> = Vec::new();
     let mut includes: Vec<String> = Vec::new();
-    let mut pending_match_exec = false;
+    let mut in_match_block = false;
+    let mut match_exec_hosts: Vec<String> = Vec::new();
 
     for (line_no, raw_line) in input.lines().enumerate() {
         let line = strip_inline_comment(raw_line).trim();
@@ -113,7 +246,7 @@ pub fn parse_ssh_config(input: &str) -> Result<Vec<HostEntry>, AtlasError> {
                 includes.push(val.to_string());
             }
             "host" => {
-                pending_match_exec = false;
+                in_match_block = false;
                 current_indices.clear();
                 for alias in val.split_whitespace() {
                     if alias.starts_with('!') {
@@ -121,36 +254,113 @@ pub fn parse_ssh_config(input: &str) -> Result<Vec<HostEntry>, AtlasError> {
                     }
                     let mut entry = HostEntry::new(alias);
                     entry.include_refs.clone_from(&includes);
+                    if match_exec_hosts
+                        .iter()
+                        .any(|p| simple_wildcard_match(p, alias))
+                    {
+                        entry.has_match_exec = true;
+                    }
                     let idx = entries.len();
                     entries.push(entry);
                     current_indices.push(idx);
                 }
             }
             "match" => {
-                if val.to_ascii_lowercase().contains("exec") {
-                    pending_match_exec = true;
-                    for &idx in &current_indices {
-                        entries[idx].has_match_exec = true;
+                // Directives inside `Match ...` apply to the Match block, not the previous Host.
+                in_match_block = true;
+                current_indices.clear();
+                let lower = val.to_ascii_lowercase();
+                if lower.contains("exec") {
+                    if let Some(host_val) = extract_match_host_pattern(val) {
+                        match_exec_hosts.push(host_val.to_string());
+                        for e in &mut entries {
+                            if simple_wildcard_match(host_val, &e.alias) {
+                                e.has_match_exec = true;
+                            }
+                        }
                     }
                 }
             }
             _ => {
-                if current_indices.is_empty() {
+                if in_match_block || current_indices.is_empty() {
                     continue;
                 }
-                apply_directive(
-                    &mut entries,
-                    &current_indices,
-                    &key,
-                    val,
-                    line_no + 1,
-                    pending_match_exec,
-                )?;
+                apply_directive(&mut entries, &current_indices, &key, val, line_no + 1)?;
             }
         }
     }
 
     Ok(entries)
+}
+
+fn extract_match_host_pattern(val: &str) -> Option<&str> {
+    let mut tokens = val.split_whitespace();
+    while let Some(tok) = tokens.next() {
+        if tok.eq_ignore_ascii_case("host") {
+            return tokens.next();
+        }
+    }
+    None
+}
+
+fn apply_wildcard_defaults(entries: &mut [HostEntry]) {
+    let mut default_user: Option<String> = None;
+    let mut default_port: Option<u16> = None;
+    let mut default_jump: Vec<String> = Vec::new();
+    let mut default_proxy_cmd: Option<String> = None;
+    let mut default_identities: Vec<String> = Vec::new();
+    let mut default_strict: Option<bool> = None;
+
+    for e in entries.iter() {
+        if e.alias == "*" {
+            if default_user.is_none() {
+                default_user.clone_from(&e.user);
+            }
+            if default_port.is_none() && e.port != 22 {
+                default_port = Some(e.port);
+            }
+            if default_jump.is_empty() && !e.proxy_jump.is_empty() {
+                default_jump.clone_from(&e.proxy_jump);
+            }
+            if default_proxy_cmd.is_none() {
+                default_proxy_cmd.clone_from(&e.proxy_command);
+            }
+            for id in &e.identity_files {
+                if !default_identities.contains(id) {
+                    default_identities.push(id.clone());
+                }
+            }
+            if default_strict.is_none() && !e.strict_host_key_checking {
+                default_strict = Some(false);
+            }
+        }
+    }
+
+    for e in entries.iter_mut() {
+        if e.alias == "*" {
+            continue;
+        }
+        if e.user.is_none() {
+            e.user.clone_from(&default_user);
+        }
+        if e.port == 22 {
+            if let Some(p) = default_port {
+                e.port = p;
+            }
+        }
+        if e.proxy_jump.is_empty() && !default_jump.is_empty() {
+            e.proxy_jump.clone_from(&default_jump);
+        }
+        if e.proxy_command.is_none() {
+            e.proxy_command.clone_from(&default_proxy_cmd);
+        }
+        if e.identity_files.is_empty() && !default_identities.is_empty() {
+            e.identity_files.clone_from(&default_identities);
+        }
+        if e.strict_host_key_checking && default_strict == Some(false) {
+            e.strict_host_key_checking = false;
+        }
+    }
 }
 
 fn apply_directive(
@@ -159,13 +369,9 @@ fn apply_directive(
     key: &str,
     val: &str,
     line_num: usize,
-    in_match_exec: bool,
 ) -> Result<(), AtlasError> {
     for &idx in indices {
         let entry = &mut entries[idx];
-        if in_match_exec {
-            entry.has_match_exec = true;
-        }
         match key {
             "hostname" => entry.hostname = Some(val.to_string()),
             "user" => entry.user = Some(val.to_string()),
@@ -229,7 +435,6 @@ pub fn build_hop_graph(entries: &[HostEntry]) -> Result<Vec<HopEdge>, AtlasError
         for hop in &entry.proxy_jump {
             let hop_alias = strip_user_prefix(hop).to_string();
             let edge_target = prev.clone().unwrap_or_else(|| entry.alias.clone());
-            // Keep target -> via direction for display.
             edges.push(HopEdge {
                 target: edge_target.clone(),
                 via: hop_alias.clone(),
@@ -239,7 +444,6 @@ pub fn build_hop_graph(entries: &[HostEntry]) -> Result<Vec<HopEdge>, AtlasError
         }
     }
 
-    // Cycle check across concrete aliases.
     for node in adj.keys() {
         let mut visiting = BTreeSet::new();
         let mut visited = BTreeSet::new();
@@ -301,6 +505,7 @@ fn split_directive(line: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn parses_hosts_proxyjump_and_transport_hints() {
@@ -341,6 +546,66 @@ mod tests {
                 via: "bastion".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn inherits_wildcard_defaults_and_scopes_match_exec() {
+        let cfg = r"
+            Host *
+                User defaultops
+                IdentityFile ~/.ssh/id_ed25519
+
+            Host normal-box
+                HostName 10.0.0.5
+
+            Match host zt-* exec 'test -f /tmp/x'
+                ProxyCommand cloudflared access ssh --hostname %h
+
+            Host zt-api
+                HostName api.internal
+        ";
+        let entries = parse_ssh_config(cfg).expect("valid");
+        let normal = entries
+            .iter()
+            .find(|e| e.alias == "normal-box")
+            .expect("normal");
+        assert_eq!(normal.user.as_deref(), Some("defaultops"));
+        assert!(
+            !normal.has_match_exec,
+            "Match exec must not leak to preceding Host"
+        );
+        assert_eq!(normal.recommended_transport(), TransportHint::NativeMux);
+
+        let zt = entries.iter().find(|e| e.alias == "zt-api").expect("zt");
+        assert!(zt.has_match_exec);
+        assert_eq!(zt.recommended_transport(), TransportHint::OpenSshStdio);
+    }
+
+    #[test]
+    fn expands_include_files_recursively() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ssh_atlas_sshcfg_{unique}"));
+        let inc_dir = dir.join("conf.d");
+        fs::create_dir_all(&inc_dir).expect("mkdir");
+        fs::write(
+            inc_dir.join("prod.conf"),
+            "Host prod-inc\n  HostName 10.0.1.9\n",
+        )
+        .expect("write");
+        let main_cfg = dir.join("config");
+        fs::write(
+            &main_cfg,
+            "Include conf.d/*.conf\nHost local-a\n  HostName 127.0.0.1\n",
+        )
+        .expect("write");
+
+        let entries = parse_ssh_config_file(&main_cfg).expect("parse");
+        assert!(entries.iter().any(|e| e.alias == "prod-inc"));
+        assert!(entries.iter().any(|e| e.alias == "local-a"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

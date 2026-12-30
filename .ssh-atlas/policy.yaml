@@ -33,9 +33,12 @@ scope:
   require_sudo_preflight:
     - "/etc/nginx/**"
     - "/etc/ssh/sshd_config"
-    - "/etc/sudoers*"
+    - "/etc/ssh/sshd_config.d/**"
+    - "/etc/sudoers"
+    - "/etc/sudoers.d/**"
     - "/etc/systemd/system/**"
     - "/etc/nftables.conf"
+    - "/etc/ufw/**"
 redaction:
   enabled: true
   block_raw_key_reads: true
