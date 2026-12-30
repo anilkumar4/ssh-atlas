@@ -1,20 +1,14 @@
-<p align="center">
-  <img src="media/banner.jpg" alt="SSH Atlas — Agentless Remote SSH Explorer, Server X-Ray & Contract-Gated MCP" width="100%" />
-</p>
+![SSH Atlas](https://raw.githubusercontent.com/anilkumar4/ssh-atlas/main/adapters/vscode-open-vsx/media/banner.jpg)
 
-<h1 align="center">SSH Atlas</h1>
+# SSH Atlas
 
-<p align="center">
-  <strong>Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing &amp; contract-gated MCP (zero external crates).</strong>
-</p>
+**Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing & contract-gated MCP (zero external crates).**
 
-<p align="center">
-  <a href="https://github.com/anilkumar4/ssh-atlas/releases"><img alt="Version" src="https://img.shields.io/badge/version-0.5.0-06B6D4?style=flat-square" /></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" /></a>
-  <img alt="Zero External Crates" src="https://img.shields.io/badge/crates.io_deps-0-10B981?style=flat-square" />
-  <img alt="Unsafe Code Forbidden" src="https://img.shields.io/badge/unsafe_code-forbid-0F172A?style=flat-square" />
-  <img alt="Open VSX Compatible" src="https://img.shields.io/badge/Open_VSX-compatible-22D3EE?style=flat-square" />
-</p>
+[![Version](https://img.shields.io/badge/version-0.5.0-06B6D4?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/blob/main/LICENSE)
+![Zero External Crates](https://img.shields.io/badge/crates.io_deps-0-10B981?style=flat-square)
+![Unsafe Code Forbidden](https://img.shields.io/badge/unsafe_code-forbid-0F172A?style=flat-square)
+![Open VSX Compatible](https://img.shields.io/badge/Open_VSX-compatible-22D3EE?style=flat-square)
 
 ---
 
@@ -47,4 +41,4 @@ Works natively across **Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, 
 - VS Code / Open VSX engine `^1.95.0`
 
 ## License
-[MIT](LICENSE)
+[MIT](https://github.com/anilkumar4/ssh-atlas/blob/main/LICENSE)

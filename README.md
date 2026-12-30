@@ -1,20 +1,14 @@
-<p align="center">
-  <img src="adapters/vscode-open-vsx/media/banner.jpg" alt="SSH Atlas — Agentless Remote SSH Explorer, Server X-Ray & Contract-Gated MCP" width="100%" />
-</p>
+![SSH Atlas](adapters/vscode-open-vsx/media/banner.jpg)
 
-<h1 align="center">SSH Atlas</h1>
+# SSH Atlas
 
-<p align="center">
-  <strong>Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing &amp; contract-gated MCP (<code>v0.5.0</code>, zero external crates).</strong>
-</p>
+**Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing & contract-gated MCP (`v0.5.0`, zero external crates).**
 
-<p align="center">
-  <a href="https://github.com/anilkumar4/ssh-atlas/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.5.0-06B6D4?style=flat-square" /></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" /></a>
-  <img alt="Zero External Crates" src="https://img.shields.io/badge/crates.io_deps-0-10B981?style=flat-square" />
-  <img alt="Unsafe Code Forbidden" src="https://img.shields.io/badge/unsafe_code-forbid-0F172A?style=flat-square" />
-  <img alt="MCP Tools" src="https://img.shields.io/badge/MCP_tools-18_typed-22D3EE?style=flat-square" />
-</p>
+[![Release](https://img.shields.io/badge/release-v0.5.0-06B6D4?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)](LICENSE)
+![Zero External Crates](https://img.shields.io/badge/crates.io_deps-0-10B981?style=flat-square)
+![Unsafe Code Forbidden](https://img.shields.io/badge/unsafe_code-forbid-0F172A?style=flat-square)
+![MCP Tools](https://img.shields.io/badge/MCP_tools-18_typed-22D3EE?style=flat-square)
 
 ---
 
