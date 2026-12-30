@@ -29,7 +29,8 @@ use ssh_atlas_redact::{redact_secrets, wrap_untrusted_remote_data};
 use ssh_atlas_snapshot::{load_persisted_snapshot, unified_diff};
 use ssh_atlas_sshconfig::{build_hop_graph, parse_ssh_config_file};
 use ssh_atlas_transport::runner::{
-    MAX_OUTPUT_BYTES, run_openssh_command, run_openssh_command_raw, validate_host_alias,
+    MAX_OUTPUT_BYTES, MAX_RAW_EDIT_BYTES, run_openssh_command, run_openssh_command_raw,
+    validate_host_alias,
 };
 use ssh_atlas_transport::select_transport;
 use std::collections::BTreeMap;
@@ -365,8 +366,24 @@ fn dispatch_tool(
             let current = run_openssh_command_raw(
                 host,
                 &["cat".to_string(), "--".to_string(), path.to_string()],
-                MAX_OUTPUT_BYTES,
+                MAX_RAW_EDIT_BYTES,
             )?;
+            if current.exit_code != 0 {
+                return Err(AtlasError::new(
+                    ErrorCode::TransportUnavailable,
+                    format!(
+                        "fs_diff remote read failed (exit {}): {}",
+                        current.exit_code,
+                        current.stderr.trim()
+                    ),
+                ));
+            }
+            if current.truncated {
+                return Err(AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    format!("fs_diff file exceeds safe inline cap ({MAX_RAW_EDIT_BYTES} bytes)"),
+                ));
+            }
             let current_txt = String::from_utf8_lossy(&current.stdout);
             let (base_label, before, after) = if let Some(snap_id) = args.get("snapshot_id") {
                 let (rec, bytes) = load_persisted_snapshot(&state_dir(workspace), snap_id)?;
@@ -492,8 +509,28 @@ fn dispatch_tool(
                 let res = run_openssh_command_raw(
                     host,
                     &["cat".to_string(), "--".to_string(), rec.remote_path.clone()],
-                    MAX_OUTPUT_BYTES,
+                    MAX_RAW_EDIT_BYTES,
                 )?;
+                if res.exit_code != 0 {
+                    return Err(AtlasError::new(
+                        ErrorCode::TransportUnavailable,
+                        format!(
+                            "verify_remote_contract failed reading '{}' (exit {}): {}",
+                            rec.remote_path,
+                            res.exit_code,
+                            res.stderr.trim()
+                        ),
+                    ));
+                }
+                if res.truncated {
+                    return Err(AtlasError::new(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "verify_remote_contract file '{}' exceeds inline cap ({MAX_RAW_EDIT_BYTES} bytes)",
+                            rec.remote_path
+                        ),
+                    ));
+                }
                 let cur_sha = sha256_hex(&res.stdout);
                 if cur_sha == rec.sha256 {
                     findings.push(format!("in_sync path={} sha256={cur_sha}", rec.remote_path));
@@ -541,6 +578,22 @@ fn dispatch_tool(
                     broker.consume(appr_id, host, &rec.remote_path, &diff_sha, unix_now_secs())
                 })?;
                 approved = true;
+            } else if !approved {
+                let ticket = persist_approval_request(
+                    &state_dir(workspace),
+                    host,
+                    &rec.remote_path,
+                    &diff_sha,
+                    unix_now_secs(),
+                    300,
+                )?;
+                return Err(AtlasError::new(
+                    ErrorCode::ApprovalDenied,
+                    format!(
+                        "rollback_remote_snapshot '{snap_id}' on {env_tier:?} host '{host}' requires approval_id={} (run: ssh-atlas approval approve {})",
+                        ticket.approval_id, ticket.approval_id
+                    ),
+                ));
             }
             let (_pre, post_sha, _) = perform_atomic_write(
                 workspace,
@@ -583,13 +636,24 @@ fn dispatch_tool(
             })?;
             let remote_cmd = build_service_argv(action, unit)?;
             if env_tier != EnvTier::Dev {
-                let appr_id = args.get("approval_id").ok_or_else(|| {
-                    AtlasError::new(
-                        ErrorCode::ApprovalDenied,
-                        format!("service_action '{action} {unit}' on {env_tier:?} host '{host}' requires approval_id"),
-                    )
-                })?;
                 let action_hash = sha256_hex(format!("{action}:{unit}").as_bytes());
+                let Some(appr_id) = args.get("approval_id") else {
+                    let ticket = persist_approval_request(
+                        &state_dir(workspace),
+                        host,
+                        unit,
+                        &action_hash,
+                        unix_now_secs(),
+                        300,
+                    )?;
+                    return Err(AtlasError::new(
+                        ErrorCode::ApprovalDenied,
+                        format!(
+                            "service_action '{action} {unit}' on {env_tier:?} host '{host}' requires approval_id={} (run: ssh-atlas approval approve {})",
+                            ticket.approval_id, ticket.approval_id
+                        ),
+                    ));
+                };
                 consume_persisted_ticket(
                     &state_dir(workspace),
                     appr_id,

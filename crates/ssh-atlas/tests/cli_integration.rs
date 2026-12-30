@@ -59,7 +59,44 @@ fn cli_version_doctor_catalog_and_contract_work() {
         .output()
         .expect("doctor");
     assert!(doc.status.success());
-    assert!(String::from_utf8_lossy(&doc.stdout).contains("ssh-atlas doctor"));
+    let doc_out = String::from_utf8_lossy(&doc.stdout);
+    assert!(doc_out.contains("ssh-atlas doctor"));
+    assert!(doc_out.contains("openssh:"));
+
+    // Missing/invalid audit flags must fail closed with INVALID_INPUT.
+    let bad_export = Command::new(atlas_bin())
+        .current_dir(&ws)
+        .args(["audit", "export", "--since"])
+        .output()
+        .expect("bad export");
+    assert!(!bad_export.status.success());
+    assert!(String::from_utf8_lossy(&bad_export.stderr).contains("INVALID_INPUT"));
+
+    let bad_tail = Command::new(atlas_bin())
+        .current_dir(&ws)
+        .args(["audit", "tail", "--last", "abc"])
+        .output()
+        .expect("bad tail");
+    assert!(!bad_tail.status.success());
+    assert!(String::from_utf8_lossy(&bad_tail.stderr).contains("INVALID_INPUT"));
+
+    // CLI approval request -> approve flow works cleanly.
+    let req = Command::new(atlas_bin())
+        .current_dir(&ws)
+        .args([
+            "approval",
+            "request",
+            "--host",
+            "prod-web-01",
+            "--target",
+            "nginx.service",
+            "--sha256",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ])
+        .output()
+        .expect("approval request");
+    assert!(req.status.success());
+    assert!(String::from_utf8_lossy(&req.stdout).contains("PENDING appr_"));
 
     let _ = fs::remove_dir_all(&ws);
 }

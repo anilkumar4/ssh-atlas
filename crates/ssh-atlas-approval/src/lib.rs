@@ -2,13 +2,16 @@
 //! (`TASK-008`, `REQ-010`, `SEC-008`, `TC-16`).
 //!
 //! Supports both in-memory testing via [`ApprovalBroker`] and cross-process
-//! persisted tickets under `.ssh-atlas/.state/approvals/` so humans can approve
-//! MCP `plan_remote_change` tickets via `ssh-atlas approval approve <id>`.
+//! persisted tickets under `.ssh-atlas/.state/approvals/` with atomic writes,
+//! collision-free nanosecond IDs, and exclusive lock-guarded single-use consumption.
 
 use ssh_atlas_core::{AtlasError, ErrorCode};
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Lifecycle state of a pending mutation approval ticket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +185,74 @@ impl ApprovalBroker {
     }
 }
 
+struct LockGuard {
+    path: PathBuf,
+}
+
+impl LockGuard {
+    fn acquire(target: &Path) -> Result<Self, AtlasError> {
+        let mut lock_os = target.as_os_str().to_os_string();
+        lock_os.push(".lock");
+        let lock_path = PathBuf::from(lock_os);
+        for attempt in 0..200 {
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(mut f) => {
+                    let _ = write!(f, "{}", std::process::id());
+                    return Ok(Self { path: lock_path });
+                }
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::AlreadyExists
+                        || err.kind() == std::io::ErrorKind::PermissionDenied =>
+                {
+                    if err.kind() == std::io::ErrorKind::AlreadyExists
+                        && let Ok(meta) = fs::metadata(&lock_path)
+                        && let Ok(modified) = meta.modified()
+                        && modified
+                            .elapsed()
+                            .is_ok_and(|d| d > Duration::from_secs(10))
+                    {
+                        let _ = fs::remove_file(&lock_path);
+                        continue;
+                    }
+                    if attempt == 199 {
+                        return Err(AtlasError::new(
+                            ErrorCode::TransportUnavailable,
+                            format!(
+                                "timed out acquiring approval lock '{}': {err}",
+                                lock_path.display()
+                            ),
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(err) => {
+                    return Err(AtlasError::new(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "unable to create approval lock '{}': {err}",
+                            lock_path.display()
+                        ),
+                    ));
+                }
+            }
+        }
+        Err(AtlasError::new(
+            ErrorCode::TransportUnavailable,
+            "unable to acquire approval lock",
+        ))
+    }
+}
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 fn validate_approval_id(approval_id: &str) -> Result<(), AtlasError> {
     if approval_id.is_empty()
         || !approval_id
@@ -203,7 +274,7 @@ fn ticket_path(state_dir: &Path, approval_id: &str) -> Result<PathBuf, AtlasErro
         .join(format!("{approval_id}.ticket")))
 }
 
-fn write_ticket_file(path: &Path, ticket: &ApprovalTicket) -> Result<(), AtlasError> {
+fn write_ticket_file_atomic(path: &Path, ticket: &ApprovalTicket) -> Result<(), AtlasError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             AtlasError::new(
@@ -230,20 +301,41 @@ fn write_ticket_file(path: &Path, ticket: &ApprovalTicket) -> Result<(), AtlasEr
         ticket.decided_by.as_deref().unwrap_or(""),
         ticket.state.as_str()
     );
-    fs::write(path, body).map_err(|err| {
-        AtlasError::new(
-            ErrorCode::InvalidInput,
-            format!(
-                "unable to write approval ticket '{}': {err}",
-                path.display()
-            ),
-        )
-    })?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(format!(".tmp.{}.{nanos}", std::process::id()));
+    let tmp_path = PathBuf::from(tmp_os);
+    {
+        let mut f = fs::File::create(&tmp_path).map_err(|err| {
+            AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!("unable to stage ticket '{}': {err}", tmp_path.display()),
+            )
+        })?;
+        f.write_all(body.as_bytes())
+            .and_then(|()| f.sync_all())
+            .map_err(|err| {
+                let _ = fs::remove_file(&tmp_path);
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    format!("unable to write ticket '{}': {err}", tmp_path.display()),
+                )
+            })?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
     }
+    fs::rename(&tmp_path, path).map_err(|err| {
+        let _ = fs::remove_file(&tmp_path);
+        AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("unable to commit ticket '{}': {err}", path.display()),
+        )
+    })?;
     Ok(())
 }
 
@@ -289,7 +381,7 @@ fn read_ticket_file(path: &Path) -> Result<ApprovalTicket, AtlasError> {
     })
 }
 
-/// Persists a new pending HITL approval ticket under `state_dir/approvals/`.
+/// Persists a new collision-free pending HITL approval ticket under `state_dir/approvals/`.
 ///
 /// # Errors
 /// Returns [`AtlasError`] on filesystem error.
@@ -301,8 +393,11 @@ pub fn persist_approval_request(
     now_sec: u64,
     ttl_sec: u64,
 ) -> Result<ApprovalTicket, AtlasError> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
     let prefix: String = diff_sha256.chars().take(8).collect();
-    let approval_id = format!("appr_{now_sec}_{prefix}");
+    let approval_id = format!("appr_{nanos:x}_{prefix}");
     let ticket = ApprovalTicket {
         approval_id: approval_id.clone(),
         host: host.to_string(),
@@ -313,7 +408,7 @@ pub fn persist_approval_request(
         state: TicketState::Pending,
     };
     let path = ticket_path(state_dir, &approval_id)?;
-    write_ticket_file(&path, &ticket)?;
+    write_ticket_file_atomic(&path, &ticket)?;
     Ok(ticket)
 }
 
@@ -341,7 +436,7 @@ pub fn list_persisted_tickets(state_dir: &Path) -> Result<Vec<ApprovalTicket>, A
     Ok(out)
 }
 
-/// Records an operator approve/reject decision on a persisted ticket.
+/// Records an operator approve/reject decision on a persisted ticket under an exclusive lock.
 ///
 /// # Errors
 /// Returns [`ErrorCode::InvalidInput`] if missing/not pending or [`ErrorCode::ApprovalTimeout`] if expired.
@@ -353,6 +448,7 @@ pub fn decide_persisted_ticket(
     now_sec: u64,
 ) -> Result<ApprovalTicket, AtlasError> {
     let path = ticket_path(state_dir, approval_id)?;
+    let _guard = LockGuard::acquire(&path)?;
     let mut ticket = read_ticket_file(&path)?;
     if ticket.state != TicketState::Pending {
         return Err(AtlasError::new(
@@ -372,11 +468,11 @@ pub fn decide_persisted_ticket(
     } else {
         TicketState::Rejected
     };
-    write_ticket_file(&path, &ticket)?;
+    write_ticket_file_atomic(&path, &ticket)?;
     Ok(ticket)
 }
 
-/// Consumes a persisted approved ticket exactly once if `(host, target, diff_sha256)` all match.
+/// Consumes a persisted approved ticket exactly once under an exclusive lock.
 ///
 /// # Errors
 /// Returns [`ErrorCode::ApprovalDenied`] on state/binding mismatch or replay,
@@ -390,6 +486,7 @@ pub fn consume_persisted_ticket(
     now_sec: u64,
 ) -> Result<(), AtlasError> {
     let path = ticket_path(state_dir, approval_id)?;
+    let _guard = LockGuard::acquire(&path)?;
     let mut ticket = read_ticket_file(&path)?;
     if now_sec > ticket.expires_at_sec {
         return Err(AtlasError::new(
@@ -410,14 +507,13 @@ pub fn consume_persisted_ticket(
         ));
     }
     ticket.state = TicketState::Consumed;
-    write_ticket_file(&path, &ticket)?;
+    write_ticket_file_atomic(&path, &ticket)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn enforces_single_use_and_diff_hash_binding() {
@@ -466,54 +562,40 @@ mod tests {
     }
 
     #[test]
-    fn persists_approves_and_consumes_single_use_ticket_on_disk() {
+    fn persists_approves_and_prevents_concurrent_replay() {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("ssh_atlas_appr_{unique}"));
-        let req = persist_approval_request(&dir, "prod-01", "/etc/hosts", "deadbeef1234", 100, 120)
-            .expect("persist");
-        assert_eq!(list_persisted_tickets(&dir).expect("list").len(), 1);
-        assert_eq!(
-            consume_persisted_ticket(
-                &dir,
-                &req.approval_id,
-                "prod-01",
-                "/etc/hosts",
-                "deadbeef1234",
-                105
-            )
-            .unwrap_err()
-            .code,
-            ErrorCode::ApprovalDenied
+        let req1 =
+            persist_approval_request(&dir, "prod-01", "/etc/hosts", "deadbeef1234", 100, 120)
+                .expect("persist 1");
+        let req2 =
+            persist_approval_request(&dir, "prod-01", "/etc/hosts", "deadbeef1234", 100, 120)
+                .expect("persist 2");
+        assert_ne!(
+            req1.approval_id, req2.approval_id,
+            "same-second requests must not collide"
         );
-        decide_persisted_ticket(&dir, &req.approval_id, "human_cli", true, 106).expect("approve");
-        assert!(
-            consume_persisted_ticket(
-                &dir,
-                &req.approval_id,
-                "prod-01",
-                "/etc/hosts",
-                "deadbeef1234",
-                110
-            )
-            .is_ok()
-        );
-        // Replay fails.
-        assert_eq!(
-            consume_persisted_ticket(
-                &dir,
-                &req.approval_id,
-                "prod-01",
-                "/etc/hosts",
-                "deadbeef1234",
-                111
-            )
-            .unwrap_err()
-            .code,
-            ErrorCode::ApprovalDenied
-        );
+        assert_eq!(list_persisted_tickets(&dir).expect("list").len(), 2);
+
+        decide_persisted_ticket(&dir, &req1.approval_id, "human_cli", true, 106).expect("approve");
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let d = dir.clone();
+            let id = req1.approval_id.clone();
+            handles.push(thread::spawn(move || {
+                consume_persisted_ticket(&d, &id, "prod-01", "/etc/hosts", "deadbeef1234", 110)
+                    .is_ok()
+            }));
+        }
+        let successes = handles
+            .into_iter()
+            .filter_map(|h| h.join().ok())
+            .filter(|&ok| ok)
+            .count();
+        assert_eq!(successes, 1, "exactly one consumer may win the race");
         let _ = fs::remove_dir_all(&dir);
     }
 

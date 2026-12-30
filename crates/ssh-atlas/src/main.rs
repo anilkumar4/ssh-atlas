@@ -5,7 +5,9 @@ mod extras_cmd;
 mod mcp_runtime;
 mod probe_cmd;
 
-use ssh_atlas_approval::{decide_persisted_ticket, list_persisted_tickets};
+use ssh_atlas_approval::{
+    decide_persisted_ticket, list_persisted_tickets, persist_approval_request,
+};
 use ssh_atlas_audit::AuditLedger;
 use ssh_atlas_audit::persist::{export_entries_since, read_tail_entries, verify_jsonl_file};
 use ssh_atlas_contract::load_policy_with_extends;
@@ -75,7 +77,7 @@ fn print_help() {
     println!("  contract [check <path>]   Validate .ssh-atlas/*.yaml contracts (with extends)");
     println!("  preflight detect <path>   Inspect validator & dead-man's switch rule");
     println!("  audit [selftest|verify|tail|export] Inspect/verify hash-chained audit ledger");
-    println!("  approval [list|approve|reject] Manage persisted HITL approval tickets");
+    println!("  approval [list|request|approve|reject] Manage persisted HITL approval tickets");
     println!("  snapshot [list|show <id>] Inspect content-addressed local rollback snapshots");
     println!("  redact-selftest           Verify secret redaction & IPI wrapper");
     println!("  fleet diff <host=sha>...  Compare config drift across host groups");
@@ -348,21 +350,30 @@ fn cmd_audit(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
             let mut path = default_log;
             let mut i = 1usize;
             while i < rest.len() {
-                match rest[i].as_str() {
-                    "--host" => {
-                        host_filter = rest.get(i + 1).cloned();
-                        i += 2;
-                    }
+                let flag = rest[i].as_str();
+                let next = rest.get(i + 1).ok_or_else(|| {
+                    AtlasError::new(
+                        ErrorCode::InvalidInput,
+                        format!("missing value for flag '{flag}'"),
+                    )
+                })?;
+                match flag {
+                    "--host" => host_filter = Some(next.clone()),
                     "--last" => {
-                        limit = rest.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(20);
-                        i += 2;
-                    }
-                    "--file" => {
-                        if let Some(p) = rest.get(i + 1) {
-                            path = PathBuf::from(p);
+                        limit = next.parse().map_err(|_| {
+                            AtlasError::new(
+                                ErrorCode::InvalidInput,
+                                format!("invalid --last count '{next}'"),
+                            )
+                        })?;
+                        if limit == 0 {
+                            return Err(AtlasError::new(
+                                ErrorCode::InvalidInput,
+                                "--last must be >= 1",
+                            ));
                         }
-                        i += 2;
                     }
+                    "--file" => path = PathBuf::from(next),
                     other => {
                         return Err(AtlasError::new(
                             ErrorCode::InvalidInput,
@@ -370,6 +381,7 @@ fn cmd_audit(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
                         ));
                     }
                 }
+                i += 2;
             }
             let entries = read_tail_entries(&path, host_filter.as_deref(), limit)?;
             for e in entries {
@@ -382,17 +394,16 @@ fn cmd_audit(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
             let mut path = default_log;
             let mut i = 1usize;
             while i < rest.len() {
-                match rest[i].as_str() {
-                    "--since" => {
-                        since = rest.get(i + 1).cloned().unwrap_or_default();
-                        i += 2;
-                    }
-                    "--file" => {
-                        if let Some(p) = rest.get(i + 1) {
-                            path = PathBuf::from(p);
-                        }
-                        i += 2;
-                    }
+                let flag = rest[i].as_str();
+                let next = rest.get(i + 1).ok_or_else(|| {
+                    AtlasError::new(
+                        ErrorCode::InvalidInput,
+                        format!("missing value for flag '{flag}'"),
+                    )
+                })?;
+                match flag {
+                    "--since" => since.clone_from(next),
+                    "--file" => path = PathBuf::from(next),
                     other => {
                         return Err(AtlasError::new(
                             ErrorCode::InvalidInput,
@@ -400,6 +411,7 @@ fn cmd_audit(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
                         ));
                     }
                 }
+                i += 2;
             }
             let entries = export_entries_since(&path, &since)?;
             for e in entries {
@@ -416,6 +428,7 @@ fn cmd_audit(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn cmd_approval(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
     let state = workspace.join(".ssh-atlas").join(".state");
     let sub = rest.first().map_or("list", String::as_str);
@@ -432,6 +445,66 @@ fn cmd_approval(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
                     t.approval_id, t.state, t.host, t.target, t.diff_sha256, t.expires_at_sec
                 );
             }
+            Ok(())
+        }
+        "request" => {
+            let mut host = String::new();
+            let mut target = String::new();
+            let mut sha = String::new();
+            let mut ttl_sec: u64 = 300;
+            let mut i = 1usize;
+            while i < rest.len() {
+                let flag = rest[i].as_str();
+                let next = rest.get(i + 1).ok_or_else(|| {
+                    AtlasError::new(
+                        ErrorCode::InvalidInput,
+                        format!("missing value for flag '{flag}'"),
+                    )
+                })?;
+                match flag {
+                    "--host" => host.clone_from(next),
+                    "--target" => target.clone_from(next),
+                    "--sha256" => sha.clone_from(next),
+                    "--ttl" => {
+                        ttl_sec = next.parse().map_err(|_| {
+                            AtlasError::new(
+                                ErrorCode::InvalidInput,
+                                format!("invalid --ttl '{next}'"),
+                            )
+                        })?;
+                    }
+                    other => {
+                        return Err(AtlasError::new(
+                            ErrorCode::InvalidInput,
+                            format!("unknown approval request flag '{other}'"),
+                        ));
+                    }
+                }
+                i += 2;
+            }
+            if host.is_empty() || target.is_empty() || sha.is_empty() {
+                return Err(AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    "usage: ssh-atlas approval request --host <h> --target <t> --sha256 <hex> [--ttl <s>]",
+                ));
+            }
+            ssh_atlas_core::validate_sha256_hex(&sha)?;
+            let ticket = persist_approval_request(
+                &state,
+                &host,
+                &target,
+                &sha,
+                ssh_atlas_core::unix_now_secs(),
+                ttl_sec,
+            )?;
+            println!(
+                "PENDING {} host={} target={} diff_sha256={} expires_at_sec={}",
+                ticket.approval_id,
+                ticket.host,
+                ticket.target,
+                ticket.diff_sha256,
+                ticket.expires_at_sec
+            );
             Ok(())
         }
         "approve" | "reject" => {
@@ -461,7 +534,9 @@ fn cmd_approval(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
         }
         other => Err(AtlasError::new(
             ErrorCode::InvalidInput,
-            format!("unknown approval subcommand '{other}' (expected list | approve | reject)"),
+            format!(
+                "unknown approval subcommand '{other}' (expected list | request | approve | reject)"
+            ),
         )),
     }
 }
@@ -622,6 +697,33 @@ fn run(args: &[String]) -> Result<(), AtlasError> {
             println!("  ipc_protocol: {PROTOCOL_VERSION}");
             println!("  ipc_endpoint: {}", current_endpoint());
             println!("  os:           {}/{}", env::consts::OS, env::consts::ARCH);
+            match std::process::Command::new("ssh").arg("-V").output() {
+                Ok(out) => {
+                    let raw = if out.stderr.is_empty() {
+                        String::from_utf8_lossy(&out.stdout)
+                    } else {
+                        String::from_utf8_lossy(&out.stderr)
+                    };
+                    println!("  openssh:      {}", raw.trim());
+                }
+                Err(_) => println!("  openssh:      MISSING (install OpenSSH client)"),
+            }
+            let scp_ok = std::process::Command::new("scp")
+                .output()
+                .is_ok_and(|_| true);
+            println!("  scp:          {}", if scp_ok { "OK" } else { "MISSING" });
+            let ppk_ok = std::process::Command::new("puttygen")
+                .arg("--version")
+                .output()
+                .is_ok();
+            println!(
+                "  puttygen:     {}",
+                if ppk_ok {
+                    "OK"
+                } else {
+                    "not installed (optional for .ppk conversion)"
+                }
+            );
             if let Some(cfg) = default_ssh_config_path() {
                 match parse_ssh_config_file(&cfg) {
                     Ok(entries) => println!("  ssh_config:   OK ({} entries)", entries.len()),
