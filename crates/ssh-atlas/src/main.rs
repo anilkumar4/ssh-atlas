@@ -827,4 +827,36 @@ mod tests {
     fn audit_selftest_passes() {
         assert!(run(&["audit".to_string(), "selftest".to_string()]).is_ok());
     }
+
+    #[test]
+    fn fleet_diff_rejects_empty_sha_and_duplicate_hosts() {
+        let empty_sha = vec!["diff".to_string(), "web-01=".to_string()];
+        assert_eq!(
+            cmd_fleet(&empty_sha).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+
+        let dup_host = vec![
+            "diff".to_string(),
+            "web-01=aaa".to_string(),
+            "web-01=bbb".to_string(),
+        ];
+        assert_eq!(
+            cmd_fleet(&dup_host).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+    }
+
+    #[test]
+    fn approval_decide_rejects_trailing_args() {
+        let args = vec![
+            "approve".to_string(),
+            "appr_1".to_string(),
+            "extra".to_string(),
+        ];
+        assert_eq!(
+            cmd_approval(&args, Path::new(".")).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+    }
 }
