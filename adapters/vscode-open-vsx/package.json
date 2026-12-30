@@ -1,0 +1,130 @@
+{
+  "name": "ssh-atlas",
+  "displayName": "SSH Atlas — Universal Remote SSH Explorer & MCP",
+  "description": "PuTTY/MobaXterm simplicity + VS Code Remote feel + zero-bloat Linux X-Ray & contract-gated MCP in Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae.",
+  "version": "0.4.0",
+  "license": "MIT",
+  "publisher": "anilkumar4",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/anilkumar4/ssh-atlas"
+  },
+  "homepage": "https://github.com/anilkumar4/ssh-atlas",
+  "bugs": {
+    "url": "https://github.com/anilkumar4/ssh-atlas/issues"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other",
+    "Debuggers",
+    "Machine Learning"
+  ],
+  "activationEvents": [
+    "onView:sshAtlas.hosts",
+    "onView:sshAtlas.xray",
+    "onView:sshAtlas.contracts",
+    "onFileSystem:sshatlas",
+    "onCommand:sshAtlas.connectHost",
+    "onCommand:sshAtlas.addHost"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sshAtlas",
+          "title": "SSH Atlas",
+          "icon": "$(server-environment)"
+        }
+      ]
+    },
+    "views": {
+      "sshAtlas": [
+        {
+          "id": "sshAtlas.hosts",
+          "name": "Hosts & Sessions"
+        },
+        {
+          "id": "sshAtlas.xray",
+          "name": "Server X-Ray"
+        },
+        {
+          "id": "sshAtlas.contracts",
+          "name": "Contracts & Audit"
+        }
+      ]
+    },
+    "commands": [
+      { "command": "sshAtlas.connectHost", "title": "SSH Atlas: Connect to Host (Terminal + X-Ray)", "icon": "$(plug)" },
+      { "command": "sshAtlas.openTerminal", "title": "Open SSH Terminal", "icon": "$(terminal)" },
+      { "command": "sshAtlas.selectHost", "title": "Inspect in Server X-Ray", "icon": "$(telescope)" },
+      { "command": "sshAtlas.addHost", "title": "SSH Atlas: Add New SSH Host", "icon": "$(add)" },
+      { "command": "sshAtlas.installKey", "title": "SSH Atlas: Install SSH Key (Password-First Setup)", "icon": "$(key)" },
+      { "command": "sshAtlas.browsePath", "title": "SSH Atlas: Browse Remote Directory", "icon": "$(folder-opened)" },
+      { "command": "sshAtlas.editRemoteFile", "title": "Open & Edit Remote File (Ctrl+S Safe Save)", "icon": "$(edit)" },
+      { "command": "sshAtlas.editRemoteFileSudo", "title": "Open & Edit Remote File with Sudo (Safe Atomic)", "icon": "$(shield)" },
+      { "command": "sshAtlas.uploadFile", "title": "Upload Local File to Remote...", "icon": "$(cloud-upload)" },
+      { "command": "sshAtlas.downloadFile", "title": "Download Remote File...", "icon": "$(cloud-download)" },
+      { "command": "sshAtlas.viewJournal", "title": "View Unit Journald Logs", "icon": "$(output)" },
+      { "command": "sshAtlas.openAuditLog", "title": "SSH Atlas: Open Audit Ledger", "icon": "$(history)" },
+      { "command": "sshAtlas.portForward", "title": "SSH Atlas: Forward Local Port (GUI Tunnel)", "icon": "$(arrow-swap)" },
+      { "command": "sshAtlas.multiExec", "title": "SSH Atlas: MultiExec (Broadcast Command)", "icon": "$(broadcast)" },
+      { "command": "sshAtlas.importPpk", "title": "SSH Atlas: Convert PuTTY .ppk Key", "icon": "$(key)" },
+      { "command": "sshAtlas.openRdp", "title": "Open RDP (Native mstsc)", "icon": "$(remote-explorer)" },
+      { "command": "sshAtlas.openX11", "title": "Open SSH with X11 (-X)", "icon": "$(window)" },
+      { "command": "sshAtlas.stopForward", "title": "Stop Port Forward", "icon": "$(debug-stop)" },
+      { "command": "sshAtlas.openForwardBrowser", "title": "Open Forwarded Port in Browser", "icon": "$(link-external)" },
+      { "command": "sshAtlas.refresh", "title": "SSH Atlas: Refresh Views", "icon": "$(refresh)" },
+      { "command": "sshAtlas.doctor", "title": "SSH Atlas: Run Doctor Diagnostics" },
+      { "command": "sshAtlas.mcpInit", "title": "SSH Atlas: Generate Zero-Secret MCP Config" },
+      { "command": "sshAtlas.contractCheck", "title": "SSH Atlas: Validate Remote Intent Contract" },
+      { "command": "sshAtlas.planChange", "title": "SSH Atlas: Plan Change (Preflight Check)" },
+      { "command": "sshAtlas.verifyAudit", "title": "SSH Atlas: Verify Audit Ledger" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "sshAtlas.connectHost", "when": "view == sshAtlas.hosts", "group": "navigation@1" },
+        { "command": "sshAtlas.addHost", "when": "view == sshAtlas.hosts", "group": "navigation@2" },
+        { "command": "sshAtlas.installKey", "when": "view == sshAtlas.hosts", "group": "navigation@3" },
+        { "command": "sshAtlas.refresh", "when": "view == sshAtlas.hosts || view == sshAtlas.xray || view == sshAtlas.contracts", "group": "navigation@4" },
+        { "command": "sshAtlas.browsePath", "when": "view == sshAtlas.xray", "group": "navigation@1" },
+        { "command": "sshAtlas.uploadFile", "when": "view == sshAtlas.xray", "group": "navigation@2" }
+      ],
+      "view/item/context": [
+        { "command": "sshAtlas.openTerminal", "when": "view == sshAtlas.hosts && viewItem == host", "group": "inline@1" },
+        { "command": "sshAtlas.selectHost", "when": "view == sshAtlas.hosts && viewItem == host", "group": "inline@2" },
+        { "command": "sshAtlas.installKey", "when": "view == sshAtlas.hosts && viewItem == host", "group": "inline@3" },
+        { "command": "sshAtlas.openRdp", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@1" },
+        { "command": "sshAtlas.openX11", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@2" },
+        { "command": "sshAtlas.openForwardBrowser", "when": "view == sshAtlas.contracts && viewItem == forward", "group": "inline@1" },
+        { "command": "sshAtlas.stopForward", "when": "view == sshAtlas.contracts && viewItem == forward", "group": "inline@2" },
+        { "command": "sshAtlas.editRemoteFile", "when": "view == sshAtlas.xray && viewItem == remoteFile", "group": "inline@1" },
+        { "command": "sshAtlas.editRemoteFileSudo", "when": "view == sshAtlas.xray && viewItem == remoteFile", "group": "1_edit@2" },
+        { "command": "sshAtlas.downloadFile", "when": "view == sshAtlas.xray && viewItem == remoteFile", "group": "inline@2" },
+        { "command": "sshAtlas.viewJournal", "when": "view == sshAtlas.xray && viewItem == unit", "group": "inline@1" }
+      ]
+    },
+    "configuration": {
+      "title": "SSH Atlas",
+      "properties": {
+        "sshAtlas.binaryPath": {
+          "type": "string",
+          "default": "ssh-atlas",
+          "description": "Path to the local ssh-atlas Rust binary."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild src/extension.ts --bundle --platform=node --external:vscode --outfile=dist/extension.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.95.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

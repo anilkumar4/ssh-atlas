@@ -1,0 +1,15 @@
+[package]
+name = "ssh-atlas-transport"
+description = "Hybrid SSH transport router, PQC posture classifier, and strict host-key verification gate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ssh-atlas-core = { path = "../ssh-atlas-core" }
+ssh-atlas-sshconfig = { path = "../ssh-atlas-sshconfig" }
+
+[lints]
+workspace = true

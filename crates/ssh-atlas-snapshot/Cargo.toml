@@ -1,0 +1,15 @@
+[package]
+name = "ssh-atlas-snapshot"
+description = "Content-addressed SHA-256 baseline snapshots, drift conflict checks, and unified diffs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ssh-atlas-core = { path = "../ssh-atlas-core" }
+ssh-atlas-audit = { path = "../ssh-atlas-audit" }
+
+[lints]
+workspace = true

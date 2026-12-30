@@ -1,0 +1,29 @@
+schema_version: 2
+tier: group
+name: prod-hosts
+extends:
+  - "policy.yaml"
+intent: Strict fail-closed policy for production Linux hosts (HITL approval + preflight + dead-man's switch)
+hosts:
+  - match: "prod-*"
+    env: prod
+    dead_man_switch_sec: 60
+scope:
+  read_only:
+    - "/var/lib/postgresql/**"
+    - "/var/lib/mysql/**"
+    - "/etc/shadow"
+    - "**/.ssh/id_*"
+    - "**/*.pem"
+  require_sudo_preflight:
+    - "/etc/nginx/**"
+    - "/etc/ssh/sshd_config"
+    - "/etc/ssh/sshd_config.d/**"
+    - "/etc/sudoers"
+    - "/etc/sudoers.d/**"
+    - "/etc/systemd/system/**"
+    - "/etc/nftables.conf"
+    - "/etc/ufw/**"
+redaction:
+  block_raw_key_reads: true
+allow_exceptions: false

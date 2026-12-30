@@ -1,0 +1,11 @@
+[package]
+name = "ssh-atlas-fleet"
+description = "Multi-host config drift diffing and canary rollout state machine for ssh-atlas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

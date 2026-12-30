@@ -1,0 +1,11 @@
+[package]
+name = "ssh-atlas-core"
+description = "Shared domain types, error taxonomy, and security constants for ssh-atlas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

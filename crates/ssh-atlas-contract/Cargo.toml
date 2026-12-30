@@ -1,0 +1,14 @@
+[package]
+name = "ssh-atlas-contract"
+description = "Fail-closed YAML v2 remote intent contract parser and evaluator for ssh-atlas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ssh-atlas-core = { path = "../ssh-atlas-core" }
+
+[lints]
+workspace = true

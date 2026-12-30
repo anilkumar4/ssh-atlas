@@ -1,0 +1,28 @@
+[package]
+name = "ssh-atlas"
+description = "Universal agentless-first Remote SSH Explorer, Linux Admin X-Ray & contract-gated MCP CLI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ssh-atlas"
+path = "src/main.rs"
+
+[dependencies]
+ssh-atlas-core = { path = "../ssh-atlas-core" }
+ssh-atlas-ipc = { path = "../ssh-atlas-ipc" }
+ssh-atlas-sshconfig = { path = "../ssh-atlas-sshconfig" }
+ssh-atlas-transport = { path = "../ssh-atlas-transport" }
+ssh-atlas-contract = { path = "../ssh-atlas-contract" }
+ssh-atlas-audit = { path = "../ssh-atlas-audit" }
+ssh-atlas-fleet = { path = "../ssh-atlas-fleet" }
+ssh-atlas-preflight = { path = "../ssh-atlas-preflight" }
+ssh-atlas-probe = { path = "../ssh-atlas-probe" }
+ssh-atlas-redact = { path = "../ssh-atlas-redact" }
+ssh-atlas-mcp = { path = "../ssh-atlas-mcp" }
+
+[lints]
+workspace = true

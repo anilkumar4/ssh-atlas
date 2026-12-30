@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ssh-atlas": {
+      "command": "ssh-atlas",
+      "args": [
+        "mcp",
+        "serve",
+        "--workspace",
+        "."
+      ]
+    }
+  }
+}

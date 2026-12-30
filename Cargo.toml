@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ssh-atlas-core",
+    "crates/ssh-atlas-ipc",
+    "crates/ssh-atlas-sshconfig",
+    "crates/ssh-atlas-transport",
+    "crates/ssh-atlas-contract",
+    "crates/ssh-atlas-audit",
+    "crates/ssh-atlas-snapshot",
+    "crates/ssh-atlas-preflight",
+    "crates/ssh-atlas-redact",
+    "crates/ssh-atlas-approval",
+    "crates/ssh-atlas-probe",
+    "crates/ssh-atlas-mcp",
+    "crates/ssh-atlas-fleet",
+    "crates/ssh-atlas",
+]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/anilkumar4/ssh-atlas"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+pedantic = "warn"

@@ -1,0 +1,11 @@
+[package]
+name = "ssh-atlas-redact"
+description = "Streaming secret redaction and indirect prompt-injection boundary wrapper for MCP outputs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

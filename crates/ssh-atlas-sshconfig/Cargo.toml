@@ -1,0 +1,14 @@
+[package]
+name = "ssh-atlas-sshconfig"
+description = "OpenSSH config parser and bastion hop topology graph builder for ssh-atlas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ssh-atlas-core = { path = "../ssh-atlas-core" }
+
+[lints]
+workspace = true

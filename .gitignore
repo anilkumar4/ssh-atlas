@@ -1,0 +1,31 @@
+# Rust
+/target
+/target-*
+ssh-atlas-*.exe
+**/*.rs.bk
+
+# Node / VS Code Extension
+node_modules/
+adapters/vscode-open-vsx/dist/
+adapters/vscode-open-vsx/out/
+*.vsix
+
+# Secrets & Local Runtime State
+.env
+.env.*
+*.pem
+*.key
+*.pub
+id_rsa*
+id_ed25519*
+*.db
+*.db-*
+*.sqlite*
+.ssh-atlas/.state/
+audit.jsonl
+daemon.jsonl
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/settings.json

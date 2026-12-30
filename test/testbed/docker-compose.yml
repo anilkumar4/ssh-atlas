@@ -1,0 +1,29 @@
+# Deterministic local SSH test matrix for ssh-atlas (INFRA-001, TC-02..TC-18).
+# Runs non-privileged test targets with NO hardcoded production credentials.
+services:
+  alpine-musl:
+    image: alpine:3.21
+    container_name: ssh-atlas-test-alpine
+    command: ["sh", "-c", "sleep infinity"]
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+
+  ubuntu-target:
+    image: ubuntu:24.04
+    container_name: ssh-atlas-test-ubuntu
+    command: ["sh", "-c", "sleep infinity"]
+    security_opt:
+      - no-new-privileges:true
+
+  # Hardened bastion profile: noexec /home, AllowTcpForwarding no configured during test bootstrap.
+  hardened-bastion:
+    image: alpine:3.21
+    container_name: ssh-atlas-test-bastion
+    command: ["sh", "-c", "sleep infinity"]
+    tmpfs:
+      - /home:noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true

@@ -1,0 +1,42 @@
+schema_version: 2
+tier: policy
+name: default-safety-policy
+intent: Enforce safe agentless remote operations, preflight checks, and zero-secret MCP boundaries
+env_defaults:
+  dev:
+    approval: auto-exec
+    shell_exec_safe: enabled
+  staging:
+    approval: plan-diff
+    shell_exec_safe: approval_required
+  prod:
+    approval: approve
+    shell_exec_safe: disabled
+hosts:
+  - match: "prod-*"
+    env: prod
+    transport: auto
+    dead_man_switch_sec: 60
+  - match: "staging-*"
+    env: staging
+    transport: auto
+    dead_man_switch_sec: 30
+  - match: "dev-*"
+    env: dev
+    transport: auto
+    dead_man_switch_sec: 0
+scope:
+  read_only:
+    - "/var/lib/postgresql/**"
+    - "/etc/shadow"
+    - "**/.ssh/id_*"
+  require_sudo_preflight:
+    - "/etc/nginx/**"
+    - "/etc/ssh/sshd_config"
+    - "/etc/sudoers*"
+    - "/etc/systemd/system/**"
+    - "/etc/nftables.conf"
+redaction:
+  enabled: true
+  block_raw_key_reads: true
+allow_exceptions: false
