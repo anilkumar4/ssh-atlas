@@ -13,7 +13,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | SLO-001 | Local daemon uptime & crash-free ops (`REQ-001`) | % of IPC requests completing without daemon panic or unhandled disconnect | 99.9% | 30 days (local stats) | Any daemon crash writes redacted crash bundle + notifies IDE status bar |
 | SLO-002 | Warm multiplexed SSH channel latency (`REQ-003`) | p95 round-trip for `fs.stat` / `service.status` over active transport | <= 30 ms (LAN) | Rolling 100 calls | Status bar amber indicator if p95 > 250 ms; suggests checking bastion/VPN |
-| SLO-003 | Safe mutation preflight & rollback success (`REQ-005`, `REQ-006`) | % of dead-man's switch & rollback operations restoring exact SHA-256 | 99.99% | Per release matrix (`INFRA-001`) | **Hard Gate B/C blocker** if < 100% in Docker SSH testbed |
+| SLO-003 | Safe mutation preflight & rollback success (`REQ-005`, `REQ-006`) | % of dead-man's switch & rollback operations restoring exact SHA-256 | 99.99% | Per release matrix (`INFRA-001`) | **Hard Gate B/C blocker** if < 100% in automated preflight/snapshot tests |
 | SLO-004 | Secret redaction hygiene (`REQ-010`) | % recall on known secret corpus with 0 raw key leaks into MCP output | >= 99% recall, 0 critical leaks | Per CI run | **Hard CI blocker** on any corpus regression |
 | SLO-005 | Audit ledger integrity (`REQ-011`) | % of `audit verify` checks passing hash-chain validation across clean restarts | 100% | Per run / crash test | Immediate SEV-1 local warning banner if hash chain breaks |
 

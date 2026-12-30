@@ -508,6 +508,15 @@ fn cmd_approval(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
             Ok(())
         }
         "approve" | "reject" => {
+            if rest.len() > 2 {
+                return Err(AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "unexpected argument '{}' (usage: ssh-atlas approval {sub} <approval_id>)",
+                        rest[2]
+                    ),
+                ));
+            }
             let id = rest.get(1).ok_or_else(|| {
                 AtlasError::new(
                     ErrorCode::InvalidInput,
@@ -634,7 +643,18 @@ fn cmd_fleet(rest: &[String]) -> Result<(), AtlasError> {
                 format!("invalid host=sha256 argument '{pair}'"),
             ));
         };
-        map.insert(host.to_string(), sha.to_string());
+        if host.is_empty() || sha.is_empty() {
+            return Err(AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!("host and sha256 must be non-empty in '{pair}'"),
+            ));
+        }
+        if map.insert(host.to_string(), sha.to_string()).is_some() {
+            return Err(AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!("duplicate host '{host}' in fleet diff"),
+            ));
+        }
     }
     let report = compute_fleet_drift(&map);
     println!("baseline={}", report.baseline_sha256);

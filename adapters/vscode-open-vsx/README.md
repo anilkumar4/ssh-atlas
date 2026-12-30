@@ -1,6 +1,6 @@
-# SSH Atlas — Universal Remote SSH Explorer & MCP (`v0.5.0`)
+# SSH Atlas (`v0.5.0`)
 
-Agentless-first Remote SSH Explorer, Linux Admin X-Ray, and contract-gated MCP companion powered by the local `ssh-atlas` Rust binary.
+**Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing & contract-gated MCP (zero external crates).**
 
 Works natively across **Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae** — zero Microsoft proprietary remote API dependency, zero remote `vscode-server` bloat.
 

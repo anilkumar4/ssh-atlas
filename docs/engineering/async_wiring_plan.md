@@ -28,5 +28,5 @@ Verify latest MIT/Apache-2.0 compatible versions on crates.io and keep `cargo de
    - `contract.evaluate_write()` → `snapshot.check_optimistic_lock()` → `snapshot.capture()` → `approval.request()` / `consume()` → `probe::build_same_dir_stage_argv()` → `preflight::detect_validator()` → `DeadManSwitch::arm()` → atomic `mv` → fresh probe → `DeadManSwitch::resolve()` → `audit.append()`.
 4. **MCP Stdio Server (`REQ-009`, `SEC-001`, `SEC-002`):**
    - Register all 18 `TOOL_CATALOG` entries via `rmcp`, gate every call with `check_tool_allowed()`, redact every remote response via `wrap_untrusted_remote_data()`, and forward over the local IPC endpoint to `ssh-atlasd`.
-5. **Optional Future Remote Matrix (`TC-02..TC-18`):**
-   - Docker SSH testbed is intentionally omitted from the repo for now; reintroduce only if live multi-distro container E2E becomes necessary.
+5. **Out of Scope:**
+   - Docker SSH testbed is out of scope; verification uses deterministic local unit, CLI/MCP integration, and adapter tests across OS runners.

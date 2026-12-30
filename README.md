@@ -1,6 +1,6 @@
-# ssh-atlas
+# SSH Atlas
 
-**Universal, agentless-first Remote SSH Explorer, Linux Admin X-Ray, and Contract-Gated MCP Server (`v0.5.0`).**
+**Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing & contract-gated MCP (`v0.5.0`, zero external crates).**
 
 > MIT Licensed · **Rust** core (`#![forbid(unsafe_code)]`, zero external crate bloat) · Works natively in **Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae** (Open VSX), plus **Claude Code, Codex, Gemini CLI, Zed, and JetBrains**.
 

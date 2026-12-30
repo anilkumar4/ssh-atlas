@@ -26,7 +26,7 @@
 | Architecture & ADRs | Keep (Drafted for Gate A) | `docs/aisdlc/02_architecture_and_adrs.md` | Medium (Go vs Rust vs TS ADR-001) | `aisdlc-architect-outcome-lead` |
 | Tech Specs & Standards | Keep (Drafted for Gate B) | `docs/aisdlc/03_tech_spec_and_tasks.md` | Low | `aisdlc-tech-lead` |
 | Source Code & Tests | Missing (Held for Gate A) | Planned repo root (`cmd/`, `internal/`, `adapters/`) | None yet | `aisdlc-software-engineer` |
-| QA Matrix & E2E | Keep (Pre-build Matrix) | `docs/aisdlc/04_qa_scope_and_report.md` | Medium (needs Docker SSH testbed) | `aisdlc-qa-engineer` |
+| QA Matrix & E2E | Keep (Active Zero-Dep Suite) | `docs/aisdlc/04_qa_scope_and_report.md` | Low (Docker testbed out of scope) | `aisdlc-qa-engineer` |
 | Security & Threat Model | Keep (Drafted for Gate A) | `docs/aisdlc/05_security_and_compliance.md` | High (MCP RCE / prompt injection) | `aisdlc-security-governance` |
 | IaC & CI/CD | Keep (Blueprint) | `docs/aisdlc/06_infra_and_cicd.md` | Low | `aisdlc-infra-engineer` |
 | SLOs, Alerts & Runbooks | Keep (Pre-launch Spec) | `docs/aisdlc/07_ops_runbook_and_slo.md` | Low | `aisdlc-ops-engineer` |
@@ -52,7 +52,7 @@ python C:\Users\ANIL\.gemini\config\skills\aisdlc-flow-orchestrator\scripts\vali
    - Approve `05_security_and_compliance.md` (`SEC-001..SEC-010` mitigations before any code writes).
    - **Recommended next action:** Resolve open decisions in `01_prd_and_backlog.md` §5, then authorize `aisdlc-software-engineer` to execute `TASK-001..TASK-004` (vertical slice).
 2. **Gate B (Build & Verification):**
-   - PR reviews via `tl-pr-reviewer-agent`, `pr-security-auditor` diff scan, `intent-contract` check (`verify_intent_contract` once `.intent/.state.json` exists), and `04_qa_scope_and_report.md` Docker SSH matrix execution.
+   - PR reviews via `tl-pr-reviewer-agent`, `pr-security-auditor` diff scan, zero-external-crates check, and `04_qa_scope_and_report.md` automated unit/integration/adapter suite.
 3. **Gate C (Release & Day-2):**
    - Signed cross-platform binaries, Open VSX + VS Code Marketplace namespace verification (`SEC-009`), rollback drill, and `07_ops_runbook_and_slo.md` telemetry/audit verification.
 

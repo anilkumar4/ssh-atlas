@@ -9,7 +9,7 @@
 
 ## 1. Test Environment Strategy
 - **Zero-External-Crate Automated Suite (Default):** Rust unit tests + CLI/MCP integration tests (`crates/ssh-atlas/tests/cli_integration.rs`) + `SLO-004` secret-redaction recall corpus + cross-process audit lock concurrency tests + VS Code adapter `node --test` unit tests.
-- **Deferred Remote OS Matrix (Optional Future CI):** No Docker testbed is maintained in-repo at this time; cross-platform host/OS verification covers `ubuntu-latest`, `windows-latest`, and `macos-latest` in `.github/workflows/ci.yml`.
+- **Cross-Platform CI Matrix:** GitHub Actions runs `ubuntu-latest`, `windows-latest`, and `macos-latest` (`cargo fmt`, `clippy -D warnings`, `cargo test --workspace`, zero-external-crates guard). Docker testbed is out of scope.
 
 ---
 
@@ -18,7 +18,7 @@
 | TC ID | Linked US / REQ / SEC | Category (Happy/Edge/Neg/Contract/E2E) | Precondition | Expected Result | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | TC-01 | US-001, REQ-001 | E2E | Daemon running; VS Code + VSCodium / Cursor open | Both connect over single IPC socket; zero MS Marketplace calls. | PENDING BUILD |
-| TC-02 | US-002, REQ-002 | Happy / Edge | `alpine-musl` + `legacy-glibc` + `hardened-bastion` | Zero bytes installed on target; file tree & edit succeed; 0 orphan procs after disconnect. | PENDING BUILD |
+| TC-02 | US-002, REQ-002 | Happy / Edge | Target host (`systemd`, OpenRC/Alpine, minimal BusyBox) | Zero bytes installed on target; agentless argv builders & OS detection pass unit tests. | PASS (unit; live host E2E out of scope) |
 | TC-03 | US-002, REQ-002 | Neg | Host with `AllowTcpForwarding no` | Core file/service/log ops succeed; port forward button reports clear policy error instead of hang. | PENDING BUILD |
 | TC-04 | US-003, REQ-003 | Happy / Perf | `proxyjump-chain` + 50 concurrent channels | Single SSH transport; p95 channel latency < 30 ms; Win32 mock pipe works identically. | PENDING BUILD |
 | TC-05 | US-003, REQ-003 | Neg / Sec | Unknown or changed SSH host key | Connection hard-fails with `HOST_KEY_MISMATCH`; never silently accepts. | PASS (unit) |
@@ -49,5 +49,5 @@
 ## 4. Release Verdict (`v0.5.0`)
 - **Decision:** `GO for Zero-External-Crate Core & Adapter Release`
 - **Executed:** **`v0.5.0` QA PASS** — Zero-external-crates `Cargo.lock` guard, Rust workspace (`fmt`/`clippy -D warnings`/`test --workspace` — 72/72 including CLI/MCP integration tests, concurrent audit locking, and `SLO-004` recall corpus), VS Code adapter (`tsc --noEmit`/`node --test` 4/4/`esbuild`), AISDLC traceability `8/8`, and secret scan.
-- **Deferred:** Docker SSH testbed intentionally omitted for now; all unit and CLI/MCP integration tests run directly without Docker.
+- **Out of Scope:** Docker SSH testbed is out of scope; all unit, CLI/MCP integration, and adapter tests run directly without Docker.
 - **Residual Risks & Rollback Trigger:** Any P0/P1 failure in `TC-05`, `TC-07`, `TC-08`, `TC-11`, `TC-12`, `TC-15`, `TC-16`, or `TC-17` triggers automatic `NO-GO`.

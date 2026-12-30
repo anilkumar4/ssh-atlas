@@ -13,7 +13,7 @@
 
 | ID | Env | Resource / Service | Sizing | HA / Backup | Est. Cost Note |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| INFRA-001 | Local / CI | Zero-external-crate unit + CLI/MCP integration + adapter `node --test` suite (Docker testbed deferred) | Standard GitHub-hosted runners | Deterministic ephemeral temp dirs | $0 (GitHub-hosted OSS runners) |
+| INFRA-001 | Local / CI | Zero-external-crate unit + CLI/MCP integration + adapter `node --test` suite (Docker testbed out of scope) | Standard GitHub-hosted runners | Deterministic ephemeral temp dirs | $0 (GitHub-hosted OSS runners) |
 | INFRA-002 | CI Matrix | Cross-platform static Rust builds (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`) | Standard GitHub Actions runners | Reproducible tags + artifacts | $0 OSS / ~$10–$30/mo private |
 | INFRA-003 | Release / Supply Chain | Artifact signing (`cosign` / Sigstore, macOS Developer ID notarization, Windows Authenticode), SHA-256 checksums, CycloneDX SBOM | OIDC keyless signing + HSM/cloud signing cert | Immutable GitHub Release tags | $0 (OSS Sigstore) or ~$25–$60/mo (Apple + Win signing certs amortized) |
 | INFRA-004 | Distribution | Verified publisher namespaces on VS Code Marketplace, Open VSX, JetBrains Marketplace, Homebrew tap, Winget, Scoop, `cargo install` | Managed registries (`SEC-009`) | Redundant mirrored GitHub Release assets | $0 |
@@ -26,13 +26,13 @@
 1. **Lint & Type Check:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `tsc --noEmit`, ESLint on `adapters/vscode-open-vsx`.
 2. **Unit Tests & Benchmarks:** `cargo test --workspace` + contract eval latency & secret redaction recall corpus check (`NFR-005`, `NFR-006`).
 3. **Security & Supply-Chain Scan:** `cargo audit`, `cargo deny check licenses advisories`, `npm audit --omit=dev`, `gitleaks`, and `pr-security-auditor` on PR diffs (`SEC-009`).
-4. **Docker SSH Integration Matrix:** Spin up `INFRA-001` testbed and run `TC-02..TC-18` (zero remote install verification, `AllowTcpForwarding no`, `noexec`, `nginx -t` preflight, dead-man's switch rollback).
+4. **CLI/MCP Integration Suite:** Execute `crates/ssh-atlas/tests/cli_integration.rs` and `adapters/vscode-open-vsx` `node --test` across `ubuntu-latest`, `windows-latest`, and `macos-latest`.
 5. **Build Immutable Signed Artifacts:** Produce SHA-tagged cross-platform binaries, `.vsix` bundles (universal + platform-specific), checksums, and CycloneDX SBOM (`INFRA-003`).
 6. **Manual Gate C → Marketplace Publish & Winget/Homebrew Bump:** Verify namespace match (`SEC-009`), require maintainer approval tag, publish simultaneously to VS Code Marketplace + Open VSX + GitHub Releases.
 
 ---
 
 ## 3. Hardening Checks
-- Non-root users inside all CI/testbed containers; pinned image digests.
+- Zero external Rust crates in `Cargo.lock` (`^source = ` forbidden in CI and release workflows).
 - OIDC short-lived credentials for marketplace/release publishing (zero long-lived static secrets in repo).
 - `x86_64-unknown-linux-musl` static Rust binaries for minimal attack surface and clean Alpine/distroless execution.

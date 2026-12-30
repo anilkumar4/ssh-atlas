@@ -1,10 +1,28 @@
 {
   "name": "ssh-atlas",
-  "displayName": "SSH Atlas — Universal Remote SSH Explorer & MCP",
-  "description": "PuTTY/MobaXterm simplicity + VS Code Remote feel + zero-bloat Linux X-Ray & contract-gated MCP in Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae.",
+  "displayName": "SSH Atlas",
+  "description": "Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing & contract-gated MCP (zero external crates).",
   "version": "0.5.0",
   "license": "MIT",
   "publisher": "anilkumar4",
+  "galleryBanner": {
+    "color": "#0F172A",
+    "theme": "dark"
+  },
+  "keywords": [
+    "ssh",
+    "remote",
+    "sftp",
+    "scp",
+    "mcp",
+    "devops",
+    "linux",
+    "sysadmin",
+    "systemd",
+    "server-xray",
+    "open-vsx",
+    "antigravity"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/anilkumar4/ssh-atlas"

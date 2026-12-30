@@ -28,12 +28,7 @@ ssh-atlas/
 │   ├── ssh-atlas-fleet/            # Multi-host drift diff & v1.1 canary broadcast
 │   └── ssh-atlas/                  # Single static Rust binary CLI: daemon | mcp | host | contract | audit | fleet | doctor
 ├── adapters/
-│   ├── vscode-open-vsx/            # Thin TypeScript extension (VS Code, Cursor, Windsurf, Antigravity, VSCodium, Kiro, Trae)
-│   ├── jetbrains/                  # Thin Kotlin plugin (v1.1)
-│   ├── neovim/                     # Thin Lua plugin (v1.1)
-│   └── zed/                        # Thin Rust extension (v1.1)
-├── test/
-│   └── testbed/                    # Docker Compose SSH matrix (Ubuntu, Alpine musl, old glibc, noexec, AllowTcpForwarding no)
+│   └── vscode-open-vsx/            # Thin TypeScript extension (VS Code, Cursor, Windsurf, Antigravity, VSCodium, Kiro, Trae)
 ├── .ssh-atlas/                     # Example self-hosted policy.yaml + dev/prod contract templates
 └── docs/
     ├── research/
@@ -121,7 +116,7 @@ allow_exceptions: false
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | TASK-001 | US-001, ADR-001, ADR-004, REQ-001 | `Cargo.toml`, `LICENSE`, `crates/ssh-atlas/src/main.rs`, `crates/ssh-atlas-core/*`, `crates/ssh-atlas-ipc/*` | Scaffold MIT Rust workspace, CLI subcommands (`daemon`, `mcp`, `host`, `contract`, `audit`, `fleet`, `doctor`), versioned JSON-RPC 2.0 Unix socket / Win32 Named Pipe IPC daemon. | Unit tests for IPC framing, permissions (`0600`), restart recovery. | Gate A |
 | TASK-002 | US-003, ADR-003, REQ-003 | `crates/ssh-atlas-sshconfig/*`, `crates/ssh-atlas-transport/*` | Parse `~/.ssh/config` (`Include`, `Match`, `ProxyJump`, `ProxyCommand`); build native `russh` multiplexed pool + system OpenSSH stdio fallback + `StrictHostKeyChecking=yes` + PQC posture detection. | Multi-hop, Win32 named pipe, `ed25519-sk` agent reuse, host-key mismatch tests. | TASK-001 |
-| TASK-003 | US-002, ADR-002, REQ-002 | `crates/ssh-atlas-probe/src/fs.rs`, `crates/ssh-atlas-probe/src/sys.rs` | Implement agentless POSIX `/bin/sh` + SFTP probes for file listing (symlink-safe), ranged large-file read, `systemd`/OpenRC, `journald`, `docker`/`podman`, `ss -tulpn`. | Docker matrix tests (Alpine `musl`, `noexec`, `AllowTcpForwarding no`, 1 GB ranged tail). | TASK-002 |
+| TASK-003 | US-002, ADR-002, REQ-002 | `crates/ssh-atlas-probe/*` | Implement agentless POSIX `/bin/sh` probes for file listing, ranged read, `systemd`/OpenRC, `journald`, `docker`/`podman`, `ss -tulpn`. | Unit tests for OS detection, safe argv builders, injection rejection, and parsers. | TASK-002 |
 | TASK-004 | US-004, ADR-005, REQ-004 | `crates/ssh-atlas-contract/*`, `.ssh-atlas/policy.yaml` | Implement YAML v2 contract parser, `extends` inheritance, env tiers, fail-closed validation, glob matching (`read_only`, `require_sudo_preflight`). | Table-driven unit tests + malformed YAML fail-closed tests. | TASK-001 |
 | TASK-005 | US-005, US-007, REQ-005, REQ-007 | `crates/ssh-atlas-snapshot/*`, `crates/ssh-atlas-probe/src/write.rs` | Content-addressed SHA-256 local snapshot store, optimistic concurrency check, 3-way diff, atomic temp-file swap + `sudo` preserving uid/gid/mode/SELinux, rollback. | Drift conflict (`DRIFT_CONFLICT`), `sudo` mode preservation, SHA rollback test. | TASK-003, TASK-004 |
 | TASK-006 | US-006, REQ-006 | `crates/ssh-atlas-preflight/*` | Auto-detect & run `nginx -t`, `visudo -c`, `sshd -t`, `systemd-analyze verify`, `caddy validate`, `haproxy -c`, `docker compose config`; dead-man's switch timer + fresh SSH probe disarm. | Broken config abort test; simulated lockout auto-revert test. | TASK-005 |

@@ -274,7 +274,24 @@ fn ticket_path(state_dir: &Path, approval_id: &str) -> Result<PathBuf, AtlasErro
         .join(format!("{approval_id}.ticket")))
 }
 
+fn reject_control_chars(value: &str, field: &str) -> Result<(), AtlasError> {
+    if value.contains('\n') || value.contains('\r') || value.contains('\0') {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("control character not allowed in approval field '{field}'"),
+        ));
+    }
+    Ok(())
+}
+
 fn write_ticket_file_atomic(path: &Path, ticket: &ApprovalTicket) -> Result<(), AtlasError> {
+    reject_control_chars(&ticket.approval_id, "approval_id")?;
+    reject_control_chars(&ticket.host, "host")?;
+    reject_control_chars(&ticket.target, "target")?;
+    reject_control_chars(&ticket.diff_sha256, "diff_sha256")?;
+    if let Some(actor) = &ticket.decided_by {
+        reject_control_chars(actor, "decided_by")?;
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             AtlasError::new(
@@ -353,8 +370,15 @@ fn read_ticket_file(path: &Path) -> Result<ApprovalTicket, AtlasError> {
     let mut expires_at_sec = 0u64;
     let mut decided_by = None;
     let mut state = None;
+    let mut seen_keys = std::collections::BTreeSet::new();
     for line in raw.lines() {
         if let Some((k, v)) = line.split_once('=') {
+            if !seen_keys.insert(k) {
+                return Err(AtlasError::new(
+                    ErrorCode::ApprovalDenied,
+                    format!("duplicate field '{k}' in approval ticket"),
+                ));
+            }
             match k {
                 "approval_id" => approval_id = v.to_string(),
                 "host" => host = v.to_string(),
@@ -596,6 +620,26 @@ mod tests {
             .filter(|&ok| ok)
             .count();
         assert_eq!(successes, 1, "exactly one consumer may win the race");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocks_newline_injection_in_ticket_fields() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ssh_atlas_appr_inj_{unique}"));
+        let err = persist_approval_request(
+            &dir,
+            "prod-01",
+            "/etc/hosts\nstate=approved",
+            "deadbeef1234",
+            100,
+            120,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
         let _ = fs::remove_dir_all(&dir);
     }
 

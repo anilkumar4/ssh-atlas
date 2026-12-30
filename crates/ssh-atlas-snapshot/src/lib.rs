@@ -3,10 +3,12 @@
 //! (`TASK-005`, `REQ-005`, `TC-09`, `TC-10`).
 
 use ssh_atlas_audit::sha256_hex;
-use ssh_atlas_core::{AtlasError, ErrorCode};
-use std::collections::BTreeMap;
+use ssh_atlas_core::{AtlasError, ErrorCode, validate_sha256_hex};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Remote file ownership, permission mode, and optional `SELinux` context preserved on swap (`REQ-007`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,10 +114,59 @@ impl SnapshotStore {
     }
 }
 
+fn reject_control_chars(value: &str, field: &str) -> Result<(), AtlasError> {
+    if value.contains('\n') || value.contains('\r') || value.contains('\0') {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("control character not allowed in snapshot field '{field}'"),
+        ));
+    }
+    Ok(())
+}
+
+fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), AtlasError> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(format!(".tmp.{}.{nanos}", std::process::id()));
+    let tmp_path = PathBuf::from(tmp_os);
+    {
+        let mut f = fs::File::create(&tmp_path).map_err(|err| {
+            AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!("unable to stage snapshot file: {err}"),
+            )
+        })?;
+        f.write_all(bytes)
+            .and_then(|()| f.sync_all())
+            .map_err(|err| {
+                let _ = fs::remove_file(&tmp_path);
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    format!("unable to write snapshot file: {err}"),
+                )
+            })?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp_path, path).map_err(|err| {
+        let _ = fs::remove_file(&tmp_path);
+        AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("unable to commit snapshot file: {err}"),
+        )
+    })?;
+    Ok(())
+}
+
 /// Persists a single content-addressed snapshot under `state_dir/snapshots/`.
 ///
 /// # Errors
-/// Returns [`ErrorCode::InvalidInput`] on filesystem error.
+/// Returns [`ErrorCode::InvalidInput`] on unsafe metadata or filesystem error.
 pub fn persist_snapshot(
     state_dir: &Path,
     host: &str,
@@ -123,6 +174,9 @@ pub fn persist_snapshot(
     content: &[u8],
     captured_at: &str,
 ) -> Result<SnapshotRecord, AtlasError> {
+    reject_control_chars(host, "host")?;
+    reject_control_chars(remote_path, "remote_path")?;
+    reject_control_chars(captured_at, "captured_at")?;
     let snap_dir = state_dir.join("snapshots");
     let blob_dir = snap_dir.join("blobs");
     fs::create_dir_all(&blob_dir).map_err(|err| {
@@ -134,27 +188,26 @@ pub fn persist_snapshot(
             ),
         )
     })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&snap_dir, fs::Permissions::from_mode(0o700));
+        let _ = fs::set_permissions(&blob_dir, fs::Permissions::from_mode(0o700));
+    }
     let sha = sha256_hex(content);
     let blob_path = blob_dir.join(&sha);
     if !blob_path.exists() {
-        fs::write(&blob_path, content).map_err(|err| {
-            AtlasError::new(
-                ErrorCode::InvalidInput,
-                format!("unable to write snapshot blob: {err}"),
-            )
-        })?;
+        write_file_atomic(&blob_path, content)?;
     }
-    let snapshot_id = format!("snap_{}", &sha[..12]);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let snapshot_id = format!("snap_{nanos:x}_{}", &sha[..8]);
     let meta_path = snap_dir.join(format!("{snapshot_id}.meta"));
     let meta = format!(
         "snapshot_id={snapshot_id}\nhost={host}\nremote_path={remote_path}\nsha256={sha}\ncaptured_at={captured_at}\n"
     );
-    fs::write(&meta_path, meta).map_err(|err| {
-        AtlasError::new(
-            ErrorCode::InvalidInput,
-            format!("unable to write snapshot meta: {err}"),
-        )
-    })?;
+    write_file_atomic(&meta_path, meta.as_bytes())?;
     Ok(SnapshotRecord {
         snapshot_id,
         host: host.to_string(),
@@ -200,8 +253,15 @@ pub fn load_persisted_snapshot(
     let mut remote_path = String::new();
     let mut sha256 = String::new();
     let mut captured_at = String::new();
+    let mut seen_keys = BTreeSet::new();
     for line in meta_raw.lines() {
         if let Some((k, v)) = line.split_once('=') {
+            if !seen_keys.insert(k) {
+                return Err(AtlasError::new(
+                    ErrorCode::ContractViolation,
+                    format!("duplicate field '{k}' in snapshot meta '{snapshot_id}'"),
+                ));
+            }
             match k {
                 "host" => host = v.to_string(),
                 "remote_path" => remote_path = v.to_string(),
@@ -211,6 +271,12 @@ pub fn load_persisted_snapshot(
             }
         }
     }
+    validate_sha256_hex(&sha256).map_err(|_| {
+        AtlasError::new(
+            ErrorCode::ContractViolation,
+            format!("invalid sha256 digest in snapshot meta '{snapshot_id}'"),
+        )
+    })?;
     let blob = fs::read(snap_dir.join("blobs").join(&sha256)).map_err(|err| {
         AtlasError::new(
             ErrorCode::ContractViolation,
@@ -391,9 +457,45 @@ mod tests {
             "2026-12-30T00:00:00Z",
         )
         .expect("persist");
+        // Same content on another host must not collide with the first snapshot_id.
+        let rec2 = persist_snapshot(
+            &dir,
+            "dev-01",
+            "/etc/hosts",
+            b"127.0.0.1 localhost\n",
+            "2026-12-30T00:00:00Z",
+        )
+        .expect("persist 2");
+        assert_ne!(rec.snapshot_id, rec2.snapshot_id);
+
         let (loaded, bytes) = load_persisted_snapshot(&dir, &rec.snapshot_id).expect("load");
         assert_eq!(loaded.host, "prod-01");
         assert_eq!(bytes, b"127.0.0.1 localhost\n");
+
+        // Reject newline injection in metadata fields.
+        assert_eq!(
+            persist_snapshot(
+                &dir,
+                "prod-01",
+                "/etc/a\nsha256=dead",
+                b"x",
+                "2026-12-30T00:00:00Z"
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::InvalidInput
+        );
+
+        // Reject path traversal inside tampered .meta sha256 field.
+        fs::write(
+            dir.join("snapshots").join("snap_bad.meta"),
+            "snapshot_id=snap_bad\nhost=prod-01\nremote_path=/etc/hosts\nsha256=../../secret\ncaptured_at=2026\n",
+        )
+        .expect("write bad meta");
+        assert_eq!(
+            load_persisted_snapshot(&dir, "snap_bad").unwrap_err().code,
+            ErrorCode::ContractViolation
+        );
 
         // Reject traversal snapshot id.
         assert_eq!(
