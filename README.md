@@ -1,17 +1,33 @@
-# SSH Atlas
+<p align="center">
+  <img src="adapters/vscode-open-vsx/media/banner.jpg" alt="SSH Atlas — Agentless Remote SSH Explorer, Server X-Ray & Contract-Gated MCP" width="100%" />
+</p>
 
-**Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing & contract-gated MCP (`v0.5.0`, zero external crates).**
+<h1 align="center">SSH Atlas</h1>
 
-> MIT Licensed · **Rust** core (`#![forbid(unsafe_code)]`, zero external crate bloat) · Works natively in **Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae** (Open VSX), plus **Claude Code, Codex, Gemini CLI, Zed, and JetBrains**.
+<p align="center">
+  <strong>Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing &amp; contract-gated MCP (<code>v0.5.0</code>, zero external crates).</strong>
+</p>
 
-## What Makes `ssh-atlas` Unique
+<p align="center">
+  <a href="https://github.com/anilkumar4/ssh-atlas/releases"><img alt="Release" src="https://img.shields.io/badge/release-v0.5.0-06B6D4?style=flat-square" /></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-10B981?style=flat-square" /></a>
+  <img alt="Zero External Crates" src="https://img.shields.io/badge/crates.io_deps-0-10B981?style=flat-square" />
+  <img alt="Unsafe Code Forbidden" src="https://img.shields.io/badge/unsafe_code-forbid-0F172A?style=flat-square" />
+  <img alt="MCP Tools" src="https://img.shields.io/badge/MCP_tools-18_typed-22D3EE?style=flat-square" />
+</p>
 
-- **PuTTY & MobaXterm Simplicity + Zero Bloat:** Saved sessions auto-grouped into **Prod / Staging / Dev**, 1-click **SSH Terminal**, **Add New SSH Host** wizard (with duplicate/cycle checks & `Include`/`Host *` expansion), **Install SSH Key** helper (`StrictHostKeyChecking=yes`, zero plaintext passwords), **GUI Port Forwarding Manager** (Start/Stop/Open in Browser), **MultiExec** broadcast (Prod confirmation + redacted audit), **`.ppk` key converter**, native **RDP (`mstsc`)**, **SSH X11 (`-X`)**, and **Upload / Download** over hardened `scp`.
-- **Safe `Ctrl+S` Remote Editing (`sshatlas://`):** Click any remote file to edit right inside Antigravity/VS Code with raw-byte reads (no UTF-8 lossy corruption, safe 2 MiB edit cap), cached `stat()` metadata, contract `read_only` + `RequireGate` enforcement, optimistic SHA-256 drift lock, local content-addressed rollback snapshots (`snapshot list|show`, `probe rollback`), same-directory `mktemp` staging (`--sudo` + mode/owner/SELinux preservation), **auto-detected preflight validators** (`nginx -t`, `apachectl -t`, `visudo -cf`, `sshd -t`, `systemd-analyze verify`, `caddy validate`, `haproxy -c`, `docker compose config -q`), dead-man's switch arm/disarm for lockout-sensitive files, and locked fsynced SHA-256 hash-chained audit logging.
+---
+
+> MIT Licensed · **Zero-external-crate Rust** core (`#![forbid(unsafe_code)]`, `Cargo.lock` has `0` external crates) · Works natively in **Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae** (Open VSX), plus **Claude Code, Codex, Gemini CLI, Zed, and JetBrains**.
+
+## Highlights
+
+- **PuTTY & MobaXterm Simplicity + Zero Bloat:** Saved sessions auto-grouped into **Prod / Staging / Dev**, 1-click **SSH Terminal**, **Add New SSH Host** wizard (duplicate/cycle checks & `Include`/`Host *` expansion), **Install SSH Key** helper (`StrictHostKeyChecking=yes`, zero plaintext passwords), **GUI Port Forwarding Manager** (Start/Stop/Open in Browser), **MultiExec** broadcast (Prod confirmation + redacted audit), **`.ppk` key converter**, native **RDP (`mstsc`)**, **SSH X11 (`-X`)**, and **Upload / Download** over hardened `scp`.
+- **Safe `Ctrl+S` Remote Editing (`sshatlas://`):** Raw-byte reads (no UTF-8 lossy corruption, safe 2 MiB edit cap), cached `stat()` metadata, contract `read_only` + modal Prod confirmation (`--approve-prod`), optimistic SHA-256 drift lock, atomic local rollback snapshots (`snapshot list|show`, `probe rollback`), same-directory `mktemp` staging (`--sudo` + mode/owner/SELinux preservation), **auto-detected preflight validators** (`nginx -t`, `apachectl -t`, `visudo -cf`, `sshd -t`, `systemd-analyze verify`, `caddy validate`, `haproxy -c`, `docker compose config -q`), dead-man's switch arm/disarm (`</dev/null`), and locked fsynced SHA-256 hash-chained audit logging.
 - **OS-Adaptive Server X-Ray (0 Bytes Installed Remotely):** Auto-detects (and caches) Linux (`systemd`), Alpine (`OpenRC`), minimal `BusyBox`, macOS (`launchd`), BSD, and Windows OpenSSH. Live trees for **Files**, **Services / Units + `journald`**, **Docker/Podman**, and **Listening Sockets (`ss`/`netstat`/`lsof`/`Get-NetTCPConnection`)**.
-- **Remote Intent Contracts (`.ssh-atlas/*.yaml`):** Tiered YAML v2 schema (`policy.yaml`, `prod.yaml`, `dev.yaml`) with `extends` inheritance (children cannot weaken parent key-read blocks), inline comments, traversal normalization, and `.env`/`*.key`/`.aws/credentials`/SSH key read blocking.
-- **Zero-Secret Typed MCP Server (`ssh-atlas mcp serve`):** Structural RFC 8259 JSON-RPC 2.0 stdio server (`protocolVersion: "2024-11-05"`) implementing **all 18 typed tools** with accurate JSON Schemas, fail-closed policy enforcement on every tool, `shell_exec_safe` disabled in `prod`/`staging`, single-use diff-hash-bound HITL `ApprovalBroker`, expanded secret redaction (`>=99%` corpus recall, URL/YAML/JSON/env/PEM/JWT/AWS/GitHub/Slack/npm/PyPI), case-insensitive `<untrusted_remote_data>` boundaries, and cross-process locked audit JSONL.
-- **Local IPC Daemon (`ssh-atlas daemon`):** Zero-TCP Unix Domain Socket listener (`0700` dir / `0600` socket) on Linux/macOS and PID/endpoint lifecycle management (`start|status|restart|stop`).
+- **Remote Intent Contracts (`.ssh-atlas/*.yaml`):** Tiered YAML v2 schema (`policy.yaml`, `prod.yaml`, `dev.yaml`) with `extends` inheritance (confined to contract dir; children cannot weaken parent key-read blocks), inline comments, traversal normalization, and `.env`/`*.key`/`.aws/credentials`/`.pgpass`/`/etc/gshadow` read blocking.
+- **Zero-Secret Typed MCP Server (`ssh-atlas mcp serve`):** Structural RFC 8259 JSON-RPC 2.0 stdio server (`protocolVersion: "2024-11-05"`) implementing **all 18 typed tools** with accurate JSON Schemas, fail-closed policy enforcement on every tool, `shell_exec_safe` disabled in `prod`/`staging`, atomic lock-guarded single-use HITL approval tickets (`ssh-atlas approval [list|request|approve|reject]`), expanded secret redaction (`>=99%` corpus recall), case-insensitive `<untrusted_remote_data>` boundaries, and cross-process locked audit JSONL.
+- **Local IPC Daemon (`ssh-atlas daemon`):** Zero-TCP Unix Domain Socket listener (`0700` dir / `0600` socket, bounded reads) on Linux/macOS and live-PID endpoint lifecycle (`start|status|restart|stop`).
 
 ## Quick Start
 
@@ -48,11 +64,12 @@ In Antigravity IDE / VS Code: **Extensions (`Ctrl+Shift+X`) → `⋯` → Instal
 
 ### 4. Useful CLI Commands
 ```powershell
-ssh-atlas doctor                                         # Local runtime, config & audit diagnostics
+ssh-atlas doctor                                         # Runtime, OpenSSH, config & audit diagnostics
 ssh-atlas daemon [start|status|restart|stop]             # Local zero-TCP IPC daemon lifecycle
 ssh-atlas host [list|graph|add]                          # Hosts (Include + Host *), bastion graph
 ssh-atlas contract check .ssh-atlas/policy.yaml          # Validate YAML v2 contract (with extends)
 ssh-atlas preflight detect /etc/nginx/nginx.conf         # Inspect validator & lockout risk
+ssh-atlas approval [list|request|approve|reject]         # Single-use HITL approval tickets
 ssh-atlas probe detect <host>                            # Auto-detect & cache remote OS / init system
 ssh-atlas probe fs <host> /etc                           # Agentless directory listing
 ssh-atlas probe list-detailed <host> /etc/nginx          # Permissions, uid/gid, size, symlinks
@@ -64,7 +81,7 @@ ssh-atlas key convert-ppk key.ppk ~/.ssh/id_converted    # Convert PuTTY .ppk (n
 ssh-atlas fleet diff web-01=sha1 web-02=sha1 web-03=sha2 # Multi-host config drift check
 ssh-atlas audit verify                                   # Verify hash-chained audit ledger
 ssh-atlas audit tail --host prod-01 --last 10            # Tail recent host audit records
-ssh-atlas audit export --since 2026-12-30T00:00:00Z      # Export audit records by ISO timestamp
+ssh-atlas audit export --since 24h                       # Export audit records (ISO or 30m/24h/7d)
 ```
 
 ### 5. Zero-External-Crates Guarantee

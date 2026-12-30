@@ -5,8 +5,9 @@
   "version": "0.5.0",
   "license": "MIT",
   "publisher": "anilkumar4",
+  "icon": "media/icon.png",
   "galleryBanner": {
-    "color": "#0F172A",
+    "color": "#0B1120",
     "theme": "dark"
   },
   "keywords": [
@@ -35,9 +36,10 @@
     "vscode": "^1.95.0"
   },
   "categories": [
-    "Other",
     "Debuggers",
-    "Machine Learning"
+    "Machine Learning",
+    "Visualization",
+    "Other"
   ],
   "activationEvents": [
     "onView:sshAtlas.hosts",
