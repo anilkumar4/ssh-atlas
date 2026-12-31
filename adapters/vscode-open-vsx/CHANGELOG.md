@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 — 2026-12-31
+- **GUI HITL Approval Inbox (`Contracts & Audit`):** Lists persisted `Pending` approval tickets (`appr_*`) with SHA-256 diff-hash tooltip and inline **Approve** (modal confirmation) / **Reject** actions.
+- **Native Side-by-Side Diff on `DRIFT_CONFLICT`:** Safe `Ctrl+S` saves that detect out-of-band remote edits now offer **Open Diff**, launching `vscode.diff` via an in-memory read-only `sshatlas-diff:` provider (zero temp files written to disk).
+- **Visual Host Vitals Dashboard (CSP-locked, zero-script):** Added `SSH Atlas: Open Host Vitals Dashboard` webview with `default-src 'none'`, HTML escaping, color-coded RAM/swap/root disk meters, `ssh.service` / live `sshd` `oom_score_adj`, `kernel.panic`, `earlyoom`, `logrotate.timer`, `/var/log/btmp`, kernel OOM count, and public WireGuard/firewall metadata.
+- **1-Click Zero-Secret MCP Setup:** `Setup Zero-Secret MCP Config...` can now write `.agents/mcp_config.json` directly (with modal overwrite confirmation) or preview in Output Channel.
+- **Marketplace positioning polish:** Added honest "Why SSH Atlas vs. Alternatives" comparison table to READMEs.
+
 ## 0.6.1 — 2026-12-31
 - Switched VS Code Marketplace publishing in `.github/workflows/release.yml` to **zero-PAT OIDC Trusted Publishing** (`@vscode/vsce@^4 --oidc`, least-privilege `id-token: write`).
 - Shipped all 4 platform-specific bundled VSIXes (`win32-x64`, `linux-x64`, `darwin-arm64`, `darwin-x64`) cleanly to both **VS Code Marketplace** and **Open VSX Registry** (patch bump following initial manual `win32-x64` `0.6.0` portal upload).

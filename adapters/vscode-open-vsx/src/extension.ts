@@ -1,6 +1,7 @@
 /**
- * ssh-atlas v0.6.1 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
- * + OS-adaptive Server X-Ray + SRE vitals/firewall views + contract-gated MCP companion.
+ * ssh-atlas v0.7.0 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
+ * + OS-adaptive Server X-Ray + visual Vitals Dashboard + GUI Approval Inbox
+ * + in-memory drift diff + contract-gated MCP companion.
  *
  * Works identically in Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae.
  */
@@ -10,13 +11,17 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  type ApprovalTicket,
   classifyGroup,
   isSafeHostTarget,
   joinPosix,
+  parseApprovalTickets,
+  parseVitalsReport,
   requiresProdConfirmation,
   resolveBinaryPath,
   sha256Hex,
 } from "./helpers";
+import { renderVitalsHtml } from "./vitals_view";
 
 let extensionRoot = "";
 let ensuredExecBit = false;
@@ -71,6 +76,24 @@ function runAtlas(args: string[], cwd?: string, stdin?: Uint8Array): Promise<str
 }
 
 /**
+ * In-memory read-only provider for `vscode.diff` on `DRIFT_CONFLICT` (never writes secrets to temp disk).
+ */
+class AtlasDiffProvider implements vscode.TextDocumentContentProvider {
+  private readonly store = new Map<string, string>();
+  private readonly emitter = new vscode.EventEmitter<vscode.Uri>();
+  readonly onDidChange = this.emitter.event;
+
+  setContent(uri: vscode.Uri, text: string): void {
+    this.store.set(uri.toString(), text);
+    this.emitter.fire(uri);
+  }
+
+  provideTextDocumentContent(uri: vscode.Uri): string {
+    return this.store.get(uri.toString()) ?? "";
+  }
+}
+
+/**
  * Virtual FileSystemProvider (`sshatlas://<host>/<remote_path>`) enabling real
  * Ctrl+S editing backed by `ssh-atlas probe write` (preflight + atomic swap + audit).
  */
@@ -79,6 +102,8 @@ class AtlasRemoteFs implements vscode.FileSystemProvider {
   readonly onDidChangeFile = this.emitter.event;
   private readonly baselineHashes = new Map<string, string>();
   private readonly fileStats = new Map<string, { size: number; mtime: number }>();
+
+  constructor(private readonly diffProvider: AtlasDiffProvider) {}
 
   watch(): vscode.Disposable {
     return new vscode.Disposable(() => {});
@@ -130,11 +155,41 @@ class AtlasRemoteFs implements vscode.FileSystemProvider {
     }
     const expected = this.baselineHashes.get(uri.toString());
     if (expected) args.push("--expected-sha256", expected);
-    const res = await runAtlas(args, wsPath(), content);
-    this.baselineHashes.set(uri.toString(), sha256Hex(content));
-    this.fileStats.set(uri.toString(), { size: content.byteLength, mtime: Date.now() });
-    this.emitter.fire([{ type: vscode.FileChangeType.Changed, uri }]);
-    void vscode.window.showInformationMessage(res.trim());
+    try {
+      const res = await runAtlas(args, wsPath(), content);
+      this.baselineHashes.set(uri.toString(), sha256Hex(content));
+      this.fileStats.set(uri.toString(), { size: content.byteLength, mtime: Date.now() });
+      this.emitter.fire([{ type: vscode.FileChangeType.Changed, uri }]);
+      void vscode.window.showInformationMessage(res.trim());
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (msg.includes("DRIFT_CONFLICT")) {
+        const pick = await vscode.window.showErrorMessage(
+          `Remote file '${host}:${remotePath}' changed out-of-band (DRIFT_CONFLICT). Your local edits were NOT overwritten.`,
+          "Open Diff",
+          "Cancel",
+        );
+        if (pick === "Open Diff") {
+          try {
+            const latestBuf = await runAtlasBuffer(["probe", "read-raw", host, remotePath], wsPath());
+            const stamp = Date.now();
+            const remoteUri = vscode.Uri.from({ scheme: "sshatlas-diff", authority: "remote", path: remotePath, query: `t=${stamp}` });
+            const localUri = vscode.Uri.from({ scheme: "sshatlas-diff", authority: "local", path: remotePath, query: `t=${stamp}` });
+            this.diffProvider.setContent(remoteUri, latestBuf.toString("utf8"));
+            this.diffProvider.setContent(localUri, Buffer.from(content).toString("utf8"));
+            await vscode.commands.executeCommand(
+              "vscode.diff",
+              remoteUri,
+              localUri,
+              `DRIFT: ${host}:${remotePath} (Remote Latest ↔ Your Edits)`,
+            );
+          } catch (diffErr) {
+            void vscode.window.showErrorMessage(`Unable to load diff: ${(diffErr as Error).message}`);
+          }
+        }
+      }
+      throw err;
+    }
   }
 
   delete(): void {
@@ -340,8 +395,12 @@ class XRayProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
       const header = new vscode.TreeItem(`${host}`, vscode.TreeItemCollapsibleState.None);
       header.description = this.detectedOs;
       header.iconPath = new vscode.ThemeIcon("vm-active");
+      const dashboardBtn = new vscode.TreeItem("Open Vitals Dashboard (Visual Card)", vscode.TreeItemCollapsibleState.None);
+      dashboardBtn.iconPath = new vscode.ThemeIcon("dashboard");
+      dashboardBtn.command = { command: "sshAtlas.openVitalsDashboard", title: "Open Vitals Dashboard", arguments: [host] };
       return [
         header,
+        dashboardBtn,
         new XRayNode(`Files (${this.rootPath})`, "section-files", vscode.TreeItemCollapsibleState.Expanded, this.rootPath),
         new XRayNode("Host Vitals (RAM / OOM / Sysctl)", "section-vitals", vscode.TreeItemCollapsibleState.Collapsed),
         new XRayNode("Services / Units", "section-units", vscode.TreeItemCollapsibleState.Collapsed),
@@ -431,6 +490,16 @@ class ForwardNode extends vscode.TreeItem {
   }
 }
 
+class ApprovalNode extends vscode.TreeItem {
+  constructor(public readonly ticket: ApprovalTicket) {
+    super(`${ticket.host}: ${ticket.target}`, vscode.TreeItemCollapsibleState.None);
+    this.description = `${ticket.id} (${ticket.diffSha256.slice(0, 10)}...)`;
+    this.tooltip = `Ticket: ${ticket.id}\nState: ${ticket.state}\nHost: ${ticket.host}\nTarget: ${ticket.target}\nSHA-256: ${ticket.diffSha256}\nExpires (epoch): ${ticket.expiresAtSec}`;
+    this.contextValue = "pendingApproval";
+    this.iconPath = new vscode.ThemeIcon("watch");
+  }
+}
+
 class ContractsProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
   private readonly emitter = new vscode.EventEmitter<vscode.TreeItem | undefined>();
   readonly onDidChangeTreeData = this.emitter.event;
@@ -474,6 +543,20 @@ class ContractsProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
     } catch {
       items.push(new vscode.TreeItem("No .ssh-atlas/policy.yaml in workspace"));
     }
+
+    try {
+      const apprOut = await runAtlas(["approval", "list"], wsPath());
+      const pending = parseApprovalTickets(apprOut).filter((t) => t.state.toLowerCase() === "pending");
+      if (pending.length > 0) {
+        const hdr = new vscode.TreeItem(`Pending Approvals (${pending.length})`, vscode.TreeItemCollapsibleState.None);
+        hdr.iconPath = new vscode.ThemeIcon("bell-dot");
+        items.push(hdr);
+        items.push(...pending.map((t) => new ApprovalNode(t)));
+      }
+    } catch {
+      // Non-fatal if approval store is not initialized yet.
+    }
+
     for (const [label, icon, command] of [
       ["Forward Local Port (Tunnel)...", "arrow-swap", "sshAtlas.portForward"],
       ["MultiExec (Broadcast Command)...", "broadcast", "sshAtlas.multiExec"],
@@ -481,7 +564,7 @@ class ContractsProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
       ["Plan Change (Preflight Check)...", "checklist", "sshAtlas.planChange"],
       ["Verify Audit Ledger", "verified", "sshAtlas.verifyAudit"],
       ["Open Audit Ledger", "history", "sshAtlas.openAuditLog"],
-      ["Generate Zero-Secret MCP Config", "json", "sshAtlas.mcpInit"],
+      ["Setup Zero-Secret MCP Config...", "json", "sshAtlas.mcpInit"],
     ] as const) {
       const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
       item.iconPath = new vscode.ThemeIcon(icon);
@@ -509,6 +592,7 @@ function launchSshTerminal(host: string): void {
 export function activate(context: vscode.ExtensionContext): void {
   extensionRoot = context.extensionPath;
   const output = vscode.window.createOutputChannel("SSH Atlas");
+  const diffProvider = new AtlasDiffProvider();
   const hostsProvider = new HostsProvider();
   const xrayProvider = new XRayProvider();
   const contractsProvider = new ContractsProvider();
@@ -531,7 +615,8 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   context.subscriptions.push(
-    vscode.workspace.registerFileSystemProvider("sshatlas", new AtlasRemoteFs(), { isCaseSensitive: true }),
+    vscode.workspace.registerFileSystemProvider("sshatlas", new AtlasRemoteFs(diffProvider), { isCaseSensitive: true }),
+    vscode.workspace.registerTextDocumentContentProvider("sshatlas-diff", diffProvider),
     vscode.window.registerTreeDataProvider("sshAtlas.hosts", hostsProvider),
     vscode.window.registerTreeDataProvider("sshAtlas.xray", xrayProvider),
     vscode.window.registerTreeDataProvider("sshAtlas.contracts", contractsProvider),
@@ -727,14 +812,96 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
 
     vscode.commands.registerCommand("sshAtlas.mcpInit", async () => {
-      const ws = wsPath() ?? ".";
+      const ws = wsPath();
       try {
-        const cfg = await runAtlas(["mcp", "init", ws]);
+        const cfg = await runAtlas(["mcp", "init", ws ?? "."]);
+        const choice = await vscode.window.showQuickPick(
+          ws
+            ? ["Write to .agents/mcp_config.json (Zero-Secret)", "Preview in Output Channel"]
+            : ["Preview in Output Channel"],
+          { placeHolder: "Zero-secret MCP server configuration (20 typed tools)" },
+        );
+        if (!choice) return;
+        if (choice.startsWith("Write") && ws) {
+          const targetDir = path.join(ws, ".agents");
+          const targetFile = path.join(targetDir, "mcp_config.json");
+          if (fs.existsSync(targetFile)) {
+            const confirm = await vscode.window.showWarningMessage(
+              "Overwrite existing .agents/mcp_config.json with zero-secret SSH Atlas config?",
+              { modal: true },
+              "Overwrite",
+            );
+            if (confirm !== "Overwrite") return;
+          }
+          fs.mkdirSync(targetDir, { recursive: true });
+          fs.writeFileSync(targetFile, cfg, "utf8");
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(targetFile));
+          await vscode.window.showTextDocument(doc, { preview: true });
+          void vscode.window.showInformationMessage("Wrote zero-secret .agents/mcp_config.json");
+          return;
+        }
         output.clear();
         output.appendLine(cfg);
         output.show(true);
       } catch (err) {
         void vscode.window.showErrorMessage(`MCP init failed: ${(err as Error).message}`);
+      }
+    }),
+
+    vscode.commands.registerCommand("sshAtlas.openVitalsDashboard", async (arg?: string | HostNode) => {
+      const target =
+        typeof arg === "string"
+          ? arg
+          : arg?.alias ?? xrayProvider.activeHost ?? (await resolveHostTarget());
+      if (!target || !isSafeHostTarget(target)) {
+        if (target) void vscode.window.showErrorMessage(`Invalid host target '${target}'`);
+        return;
+      }
+      try {
+        const [vitalsRaw, netRaw] = await Promise.all([
+          runAtlas(["probe", "vitals", target], wsPath()),
+          runAtlas(["probe", "net", target], wsPath()),
+        ]);
+        const summary = parseVitalsReport(vitalsRaw);
+        const panel = vscode.window.createWebviewPanel(
+          "sshAtlas.vitals",
+          `Vitals: ${target}`,
+          vscode.ViewColumn.One,
+          { enableScripts: false },
+        );
+        panel.webview.html = renderVitalsHtml(target, summary, netRaw);
+      } catch (err) {
+        void vscode.window.showErrorMessage(`Vitals dashboard failed: ${(err as Error).message}`);
+      }
+    }),
+
+    vscode.commands.registerCommand("sshAtlas.approveTicket", async (node?: ApprovalNode) => {
+      if (!node?.ticket) return;
+      const t = node.ticket;
+      const confirm = await vscode.window.showWarningMessage(
+        `Approve HITL ticket ${t.id} for '${t.host}:${t.target}' (SHA-256 ${t.diffSha256.slice(0, 12)}...)?`,
+        { modal: true },
+        "Approve",
+      );
+      if (confirm !== "Approve") return;
+      try {
+        const res = await runAtlas(["approval", "approve", t.id], wsPath());
+        contractsProvider.refresh();
+        void vscode.window.showInformationMessage(res.trim());
+      } catch (err) {
+        void vscode.window.showErrorMessage(`Approve failed: ${(err as Error).message}`);
+      }
+    }),
+
+    vscode.commands.registerCommand("sshAtlas.rejectTicket", async (node?: ApprovalNode) => {
+      if (!node?.ticket) return;
+      const t = node.ticket;
+      try {
+        const res = await runAtlas(["approval", "reject", t.id], wsPath());
+        contractsProvider.refresh();
+        void vscode.window.showInformationMessage(res.trim());
+      } catch (err) {
+        void vscode.window.showErrorMessage(`Reject failed: ${(err as Error).message}`);
       }
     }),
 

@@ -129,7 +129,7 @@ allow_exceptions: false
 
 ---
 
-## 5. Implemented `v0.5.0` Hardening & Full Surface (Zero-Dep Core)
+## 5. Implemented `v0.7.0` Hardening & Full Surface (Zero-Dep Core)
 - `crates/ssh-atlas-transport/src/runner.rs`: Concurrent deadlock-free stdin/stdout/stderr collection, raw-byte `read-raw` (2 MiB cap), child kill on truncation, hardened `ssh`/`scp` argv builders (`BatchMode=yes`, `StrictHostKeyChecking=yes`, `ForwardAgent=no`).
 - `crates/ssh-atlas-sshconfig/src/lib.rs`: Recursive `Include` expansion (cycle-guarded), `Host *` default inheritance, and properly scoped `Match exec` handling.
 - `crates/ssh-atlas-contract/src/lib.rs`: `extends` inheritance (parent key blocks cannot be weakened), inline `#` comment support, `.env`/`*.key`/`.aws/credentials`/`.pgpass`/`/etc/gshadow` read blocking, and `/etc/sudoers.d/**` preflight rule in `.ssh-atlas/policy.yaml`.
@@ -137,10 +137,10 @@ allow_exceptions: false
 - `crates/ssh-atlas-redact/src/lib.rs`: Expanded secret coverage (`ASIA*`, `gho_`/`ghu_`/`ghs_`/`ghr_`, `xoxp-`/`xoxa-`/`xoxr-`/`xoxs-`, `npm_`, `pypi-`, URL creds, YAML/JSON/multi-env secrets), case-insensitive closing-tag neutralization, and `SLO-004` recall corpus test.
 - `crates/ssh-atlas-snapshot/src/lib.rs`: Disk persistence (`persist_snapshot`/`load_persisted_snapshot`), LCS unified diff, wired into `probe write`, `probe rollback`, `snapshot list|show`, and MCP.
 - `crates/ssh-atlas-audit/src/persist.rs`: Atomic cross-process `.lock` file (with Windows delete-pending retry), O(1) tail seek on append, `\uXXXX` decode round-trip, `audit tail` & `audit export`.
-- `crates/ssh-atlas-mcp/src/protocol.rs` + `crates/ssh-atlas/src/mcp_runtime.rs`: Structural RFC 8259 JSON-RPC 2.0 parser, accurate schemas & live dispatch for **all 18 typed tools**, fail-closed contract enforcement, single-use diff-hash-bound `ApprovalBroker`.
+- `crates/ssh-atlas-mcp/src/protocol.rs` + `crates/ssh-atlas/src/mcp_runtime.rs`: Structural RFC 8259 JSON-RPC 2.0 parser, accurate schemas & live dispatch for **all 20 typed tools** (incl. `host_vitals`, `net_inspect`), fail-closed contract enforcement, single-use diff-hash-bound `ApprovalBroker`.
 - `crates/ssh-atlas/src/daemon_cmd.rs`: Local zero-TCP IPC daemon (`start|status|restart|stop`, Unix socket `0600` in `0700` dir on Linux/macOS).
 - Zero-external-crates guard in `scripts/run_qa_checks.ps1` and `.github/workflows/ci.yml` (`Cargo.lock` contains zero `source =` entries).
-- `adapters/vscode-open-vsx/` (`v0.5.0`): `helpers.ts` + `node --test` suite, `vscode.Uri.from()`, raw-buffer `readFile`, cached `stat()`, `onDidCloseTerminal` cleanup, fail-closed `MultiExec` confirmation.
+- `adapters/vscode-open-vsx/` (`v0.7.0`): `helpers.ts` + `vitals_view.ts` + `node --test` suite (7/7), bundled platform binary resolver (`resolveBinaryPath`), GUI HITL Approval Inbox, in-memory `sshatlas-diff:` `vscode.diff` on `DRIFT_CONFLICT`, CSP-locked zero-script Host Vitals Dashboard, 1-click `.agents/mcp_config.json` setup, `vscode.Uri.from()`, raw-buffer `readFile`, cached `stat()`, `onDidCloseTerminal` cleanup, fail-closed `MultiExec` confirmation.
 
 ---
 

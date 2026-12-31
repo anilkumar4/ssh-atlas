@@ -4,7 +4,7 @@
 > **Mode:** `greenfield`  
 > **Project:** `ssh-atlas` — Universal Remote SSH Explorer, Linux Admin X-Ray & Contract-Gated MCP Server (MIT)  
 > **Date:** 2026-12-30  
-> **Phase Status:** Gate A **APPROVED** · **`v0.5.0` Built** (14 Rust zero-external-crate packages enforced in CI/QA, all 18/18 MCP tools, local IPC daemon lifecycle, persisted snapshots/rollback, LCS diffs, cross-process locked audit ledger, `node --test` + Rust CLI integration tests, GitHub Actions CI + release workflows)
+> **Phase Status:** Gate A **APPROVED** · **`v0.7.0` Built** (14 Rust zero-external-crate packages enforced in CI/QA, all 20/20 MCP tools, 13 preflight validators, local IPC daemon lifecycle, persisted snapshots/rollback, LCS diffs, cross-process locked audit ledger, GUI HITL Approval Inbox, in-memory drift diff, CSP-locked Host Vitals Dashboard, zero-PAT OIDC dual-store CI/CD release workflows)
 
 ---
 

@@ -2,8 +2,11 @@ import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
 import {
   classifyGroup,
+  escapeHtml,
   isSafeHostTarget,
   joinPosix,
+  parseApprovalTickets,
+  parseVitalsReport,
   requiresProdConfirmation,
   resolveBinaryPath,
   sha256Hex,
@@ -58,5 +61,51 @@ describe("ssh-atlas VS Code adapter helpers", () => {
       resolveBinaryPath("ssh-atlas", "/ext", "linux", () => false),
       "ssh-atlas",
     );
+  });
+
+  it("parses persisted approval tickets cleanly", () => {
+    assert.deepEqual(parseApprovalTickets("no approval tickets recorded yet\n"), []);
+    const parsed = parseApprovalTickets(
+      "appr_123 state=Pending host=prod-web-01 target=/etc/nginx/nginx.conf diff_sha256=abcdef01 expires_at_sec=1799000000\n",
+    );
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].id, "appr_123");
+    assert.equal(parsed[0].state, "Pending");
+    assert.equal(parsed[0].host, "prod-web-01");
+    assert.equal(parsed[0].target, "/etc/nginx/nginx.conf");
+    assert.equal(parsed[0].expiresAtSec, 1799000000);
+  });
+
+  it("parses host vitals and escapes HTML safely", () => {
+    const sample = [
+      "MemTotal: 975092 kB",
+      "MemAvailable: 780000 kB",
+      "SwapTotal: 1048572 kB",
+      "SwapFree: 1048572 kB",
+      "---disk---",
+      "root_used_pct=8% avail=42647612K",
+      "---sysctl---",
+      "kernel.panic = 10",
+      "---ssh_oom---",
+      "ssh_unit_oom=-1000",
+      "ssh_main_pid=976",
+      "ssh_live_oom=-1000",
+      "---services---",
+      "earlyoom=active",
+      "systemd-oomd=inactive",
+      "---btmp---",
+      "btmp_bytes=264960",
+      "---oom_recent---",
+      "kernel_oom_hits=0",
+    ].join("\n");
+    const v = parseVitalsReport(sample);
+    assert.equal(v.ramUsedPct, 20);
+    assert.equal(v.swapUsedPct, 0);
+    assert.equal(v.diskUsedPct, 8);
+    assert.equal(v.diskDetail, "8% used (41648 MiB free)");
+    assert.equal(v.sshLiveOom, "-1000");
+    assert.equal(v.services.length, 2);
+    assert.equal(v.services[0].state, "active");
+    assert.equal(escapeHtml("<script>'x'&\"y\"</script>"), "&lt;script&gt;&#39;x&#39;&amp;&quot;y&quot;&lt;/script&gt;");
   });
 });

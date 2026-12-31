@@ -1,4 +1,4 @@
-//! Live stdio MCP JSON-RPC 2.0 server loop implementing all 18 typed tools
+//! Live stdio MCP JSON-RPC 2.0 server loop implementing all 20 typed tools
 //! (`TASK-009`, `REQ-009`, `ADR-006`, `SEC-001`, `SEC-002`).
 //!
 //! Enforces fail-closed contracts on ALL tools, strict host-alias allowlisting,

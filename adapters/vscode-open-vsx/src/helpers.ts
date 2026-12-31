@@ -48,3 +48,134 @@ export function resolveBinaryPath(
   }
   return trimmed || "ssh-atlas";
 }
+
+export interface ApprovalTicket {
+  id: string;
+  state: string;
+  host: string;
+  target: string;
+  diffSha256: string;
+  expiresAtSec: number;
+}
+
+export function parseApprovalTickets(output: string): ApprovalTicket[] {
+  const tickets: ApprovalTicket[] = [];
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("no approval tickets")) continue;
+    const match =
+      /^(\S+)\s+state=(\S+)\s+host=(\S+)\s+target=(.+?)\s+diff_sha256=(\S+)\s+expires_at_sec=(\d+)$/.exec(line);
+    if (!match) continue;
+    tickets.push({
+      id: match[1],
+      state: match[2],
+      host: match[3],
+      target: match[4],
+      diffSha256: match[5],
+      expiresAtSec: Number.parseInt(match[6], 10),
+    });
+  }
+  return tickets;
+}
+
+export interface HostVitalsSummary {
+  ramUsedPct: number | null;
+  ramDetail: string;
+  swapUsedPct: number | null;
+  swapDetail: string;
+  diskUsedPct: number | null;
+  diskDetail: string;
+  kernelPanic: string;
+  panicOnOom: string;
+  swappiness: string;
+  ipForward: string;
+  sshUnitOom: string;
+  sshLiveOom: string;
+  sshMainPid: string;
+  btmpBytes: string;
+  kernelOomHits: string;
+  services: Array<{ name: string; state: string }>;
+}
+
+export function parseVitalsReport(output: string): HostVitalsSummary {
+  const kv = new Map<string, string>();
+  const services: Array<{ name: string; state: string }> = [];
+  let section = "mem";
+  const mem = new Map<string, number>();
+
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const sec = /^---([a-z_]+)---$/.exec(line);
+    if (sec) {
+      section = sec[1];
+      continue;
+    }
+    if (section === "mem") {
+      const m = /^([A-Za-z]+):\s+(\d+)\s*kB$/i.exec(line);
+      if (m) mem.set(m[1], Number.parseInt(m[2], 10));
+      continue;
+    }
+    if (section === "services") {
+      const eq = line.indexOf("=");
+      if (eq > 0) {
+        services.push({ name: line.slice(0, eq).trim(), state: line.slice(eq + 1).trim() });
+      }
+      continue;
+    }
+    if (section === "disk") {
+      for (const tok of line.split(/\s+/)) {
+        const eq = tok.indexOf("=");
+        if (eq > 0) {
+          kv.set(tok.slice(0, eq).trim(), tok.slice(eq + 1).trim());
+        }
+      }
+      continue;
+    }
+    const eq = line.indexOf("=");
+    if (eq > 0) {
+      kv.set(line.slice(0, eq).trim(), line.slice(eq + 1).trim());
+    }
+  }
+
+  const mt = mem.get("MemTotal") ?? 0;
+  const ma = mem.get("MemAvailable") ?? 0;
+  const st = mem.get("SwapTotal") ?? 0;
+  const sf = mem.get("SwapFree") ?? 0;
+
+  const ramUsedPct = mt > 0 ? Math.round(((mt - ma) * 100) / mt) : null;
+  const swapUsedPct = st > 0 ? Math.round(((st - sf) * 100) / st) : null;
+  const diskRaw = kv.get("root_used_pct") ?? "";
+  const diskNum = Number.parseInt(diskRaw.replace("%", ""), 10);
+  const diskUsedPct = Number.isFinite(diskNum) ? diskNum : null;
+
+  const fmtMi = (kb: number): string => `${Math.round(kb / 1024)} MiB`;
+
+  return {
+    ramUsedPct,
+    ramDetail: mt > 0 ? `${fmtMi(mt - ma)} / ${fmtMi(mt)} (${fmtMi(ma)} avail)` : "n/a",
+    swapUsedPct,
+    swapDetail: st > 0 ? `${fmtMi(st - sf)} / ${fmtMi(st)}` : "none",
+    diskUsedPct,
+    diskDetail: kv.get("avail") ? `${diskRaw} used (${Math.round(Number.parseInt(kv.get("avail")!, 10) / 1024)} MiB free)` : "n/a",
+    kernelPanic: kv.get("kernel.panic") ?? "n/a",
+    panicOnOom: kv.get("vm.panic_on_oom") ?? "n/a",
+    swappiness: kv.get("vm.swappiness") ?? "n/a",
+    ipForward: kv.get("net.ipv4.ip_forward") ?? "n/a",
+    sshUnitOom: kv.get("ssh_unit_oom") ?? "n/a",
+    sshLiveOom: kv.get("ssh_live_oom") ?? "n/a",
+    sshMainPid: kv.get("ssh_main_pid") ?? "n/a",
+    btmpBytes: kv.get("btmp_bytes") ?? "n/a",
+    kernelOomHits: kv.get("kernel_oom_hits") ?? "n/a",
+    services,
+  };
+}
+
+export function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}

@@ -3,7 +3,7 @@
 > **Owner Persona:** `aisdlc-pm-flow-lead`  
 > **Mode:** `greenfield`  
 > **Status:** Gate A **APPROVED** (2026-12-30)  
-> **Product Name:** `ssh-atlas` · **License:** MIT (100% Open Source) · **Core Stack:** Zero-External-Crate Rust (`std`-only, OpenSSH stdio bridge) + Thin TS VS Code/Open VSX Adapter *(amended `v0.5.0`; external async crates deferred)*
+> **Product Name:** `ssh-atlas` · **License:** MIT (100% Open Source) · **Core Stack:** Zero-External-Crate Rust (`std`-only, OpenSSH stdio bridge) + Thin TS VS Code/Open VSX Adapter *(current `v0.7.0`; external async crates deferred)*
 
 ---
 
