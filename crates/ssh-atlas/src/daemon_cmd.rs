@@ -172,7 +172,7 @@ fn read_bounded_line<R: std::io::BufRead>(
     let max_read = (limit as u64).saturating_add(1);
     let mut limited = reader.take(max_read);
     match limited.read_until(b'\n', &mut buf) {
-        Ok(0) => None,
+        Ok(0) | Err(_) => None,
         Ok(_) => {
             if buf.len() > limit {
                 Some(Err(()))
@@ -183,7 +183,6 @@ fn read_bounded_line<R: std::io::BufRead>(
                 Some(Ok(String::from_utf8_lossy(&buf).into_owned()))
             }
         }
-        Err(_) => None,
     }
 }
 
@@ -225,9 +224,8 @@ fn run_unix_socket_daemon(sock_path: &Path, pid_path: &Path) -> Result<(), Atlas
         let Ok(stream) = stream_res else {
             continue;
         };
-        let mut writer = match stream.try_clone() {
-            Ok(w) => w,
-            Err(_) => continue,
+        let Ok(mut writer) = stream.try_clone() else {
+            continue;
         };
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stream);
