@@ -4,17 +4,17 @@ Only configurations **actually verified** are marked `Verified`. Help expand thi
 
 ## Remote Host Targets
 
-| Target OS / Profile | Init / Runtime | `detect` | `fs` / `ports` / `units` | `vitals` / `net` | `git` Bridge | Notes |
-| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Ubuntu 24.04 LTS (`x86_64`, OCI `952 MiB` RAM)** | `systemd` + `snap` + `WireGuard` | Verified | Verified | Verified | Ready | Tested live against a hardened always-free micro VM (`earlyoom`, `logrotate`, `ssh.service` drop-in, `iptables`) |
-| Ubuntu 22.04 LTS | `systemd` | Pending | Pending | Pending | Pending | Community verification welcome |
-| Debian 12 (Bookworm) | `systemd` | Pending | Pending | Pending | Pending | Community verification welcome |
-| Alpine Linux (`musl`) | `OpenRC` | Pending | Pending | Partial (`systemd` sections skip cleanly) | Pending | Zero remote binaries needed |
-| Rocky / Alma / RHEL (SELinux enforcing) | `systemd` | Pending | Pending | Pending | Pending | `chcon --reference` preserved on atomic `sudo` staging |
-| macOS (`arm64` / `x64`) | `launchd` | Pending | Pending | Partial | Pending | Uses `launchctl` / `lsof` adapters |
-| FreeBSD / OpenBSD | `rc` | Pending | Pending | Partial | Pending | Uses `ps` / `lsof` / `netstat` adapters |
-| Windows OpenSSH Server | PowerShell | Pending | Pending | N/A | Pending | Uses `Get-Service` / `Get-NetTCPConnection` |
-| `noexec` `/home` · `AllowTcpForwarding no` · Air-gapped | POSIX | Pending | Pending | Pending | Pending | Core Mode requires zero remote binary installs or TCP forwarding |
+| Target OS / Profile | Init / Runtime | `detect` | `fs` / `ports` / `units` | `vitals` / `net` | `git` SCM | `Dev Mode` | Notes |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Ubuntu 24.04 LTS (`x86_64`, OCI `952 MiB` RAM)** | `systemd` + `snap` + `WireGuard` | Verified | Verified | Verified | Verified *(local `/tmp`; `push`/`pull` pending)* | Guard Verified *(`>= 2 GiB` launch pending)* | Tested live on an always-free micro VM (`earlyoom`, `logrotate`, `ssh.service` drop-in, `iptables`); `git-status/diff/diff-staged/show/stage/unstage/discard/commit (stdin)/log` verified & cleaned up; `devmode-start` hard-blocked at `775 MiB < 2048 MiB` (`0` files written) |
+| Ubuntu 22.04 LTS | `systemd` | Pending | Pending | Pending | Pending | Pending | Community verification welcome |
+| Debian 12 (Bookworm) | `systemd` | Pending | Pending | Pending | Pending | Pending | Community verification welcome |
+| Alpine Linux (`musl`) | `OpenRC` | Pending | Pending | Partial (`systemd` sections skip cleanly) | Pending | Pending | Zero remote binaries needed |
+| Rocky / Alma / RHEL (SELinux enforcing) | `systemd` | Pending | Pending | Pending | Pending | Pending | `chcon --reference` preserved on atomic `sudo` staging |
+| macOS (`arm64` / `x64`) | `launchd` | Pending | Pending | Partial | Pending | Pending | Uses `launchctl` / `lsof` adapters |
+| FreeBSD / OpenBSD | `rc` | Pending | Pending | Partial | Pending | Pending | Uses `ps` / `lsof` / `netstat` adapters |
+| Windows OpenSSH Server | PowerShell | Pending | Pending | N/A | Pending | Pending | Uses `Get-Service` / `Get-NetTCPConnection` |
+| `noexec` `/home` · `AllowTcpForwarding no` · Air-gapped | POSIX | Pending | Pending | Pending | Pending | N/A | Core Mode requires zero remote binary installs or TCP forwarding |
 
 ## Local Client & Release Targets
 
