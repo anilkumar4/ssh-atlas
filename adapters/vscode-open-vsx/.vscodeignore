@@ -6,3 +6,5 @@ tsconfig.json
 .vscode/**
 node_modules/**
 media/banner.jpg
+media/demo-*.png
+media/demo-*.gif

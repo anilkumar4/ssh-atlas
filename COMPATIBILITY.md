@@ -6,7 +6,7 @@ Only configurations **actually verified** are marked `Verified`. Help expand thi
 
 | Target OS / Profile | Init / Runtime | `detect` | `fs` / `ports` / `units` | `vitals` / `net` | `git` SCM | `Dev Mode` | Notes |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Ubuntu 24.04 LTS (`x86_64`, OCI `952 MiB` RAM)** | `systemd` + `snap` + `WireGuard` | Verified | Verified | Verified | Verified *(local `/tmp`; `push`/`pull` pending)* | Guard Verified *(`>= 2 GiB` launch pending)* | Tested live on an always-free micro VM (`earlyoom`, `logrotate`, `ssh.service` drop-in, `iptables`); `git-status/diff/diff-staged/show/stage/unstage/discard/commit (stdin)/log` verified & cleaned up; `devmode-start` hard-blocked at `775 MiB < 2048 MiB` (`0` files written) |
+| **Ubuntu 24.04 LTS (`x86_64`, OCI `952 MiB` RAM)** | `systemd` + `snap` + `WireGuard` | Verified | Verified | Verified | Verified | Guard Verified *(`>= 2 GiB` launch pending)* | Tested live on an always-free micro VM (`earlyoom`, `logrotate`, `ssh.service` drop-in, `iptables`); all `git` SCM ops (`status/diff/diff-staged/show/stage/unstage/discard/commit/push/pull --ff-only/log`) verified via `/tmp` bare origin & cleaned up; `devmode-start` hard-blocked at `775 MiB < 2048 MiB` (`0` files written) |
 | Ubuntu 22.04 LTS | `systemd` | Pending | Pending | Pending | Pending | Pending | Community verification welcome |
 | Debian 12 (Bookworm) | `systemd` | Pending | Pending | Pending | Pending | Pending | Community verification welcome |
 | Alpine Linux (`musl`) | `OpenRC` | Pending | Pending | Partial (`systemd` sections skip cleanly) | Pending | Pending | Zero remote binaries needed |
