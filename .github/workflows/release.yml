@@ -180,16 +180,10 @@ jobs:
             echo "Publishing $vsix to VS Code Marketplace (OIDC)..."
             npx --yes @vscode/vsce@^4 publish --packagePath "$vsix" --oidc
           done
-      - name: Publish platform VSIXes to Open VSX Registry
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+      - name: Publish platform VSIXes to Open VSX Registry via Trusted Publishing (OIDC)
         shell: bash
         run: |
-          if [[ -z "$OVSX_PAT" ]]; then
-            echo "SKIP: OVSX_PAT secret is not configured"
-            exit 0
-          fi
           for vsix in vsix-assets/*.vsix; do
-            echo "Publishing $vsix to Open VSX Registry..."
-            npx --yes ovsx publish --packagePath "$vsix" -p "$OVSX_PAT"
+            echo "Publishing $vsix to Open VSX Registry (OIDC)..."
+            npx --yes ovsx publish --packagePath "$vsix" --trusted-publishing
           done
