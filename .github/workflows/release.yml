@@ -138,7 +138,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: vsix-${{ matrix.vsce_target }}
-          path: adapters/vscode-open-vsx/ssh-atlas-${{ matrix.vsce_target }}-${GITHUB_REF_NAME}.vsix
+          path: adapters/vscode-open-vsx/ssh-atlas-${{ matrix.vsce_target }}-${{ github.ref_name }}.vsix
+          if-no-files-found: error
 
   publish-release:
     name: Publish GitHub Release
