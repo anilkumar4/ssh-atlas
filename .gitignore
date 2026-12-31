@@ -8,6 +8,7 @@ ssh-atlas-*.exe
 node_modules/
 adapters/vscode-open-vsx/dist/
 adapters/vscode-open-vsx/out/
+adapters/vscode-open-vsx/bin/
 *.vsix
 
 # Secrets & Local Runtime State

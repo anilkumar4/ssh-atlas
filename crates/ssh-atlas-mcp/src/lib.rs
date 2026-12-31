@@ -112,7 +112,17 @@ pub const TOOL_CATALOG: &[ToolSpec] = &[
     ToolSpec {
         name: "get_host_health_impact",
         tier: ToolTier::Read,
-        summary: "Summarize failed units, recent config snapshots, and errors.",
+        summary: "Summarize failed units, vitals, OOM state, and recent audit entries.",
+    },
+    ToolSpec {
+        name: "host_vitals",
+        tier: ToolTier::Read,
+        summary: "Read-only RAM/swap/disk, sysctl panic/forward, SSH OOM score, logrotate, and btmp size.",
+    },
+    ToolSpec {
+        name: "net_inspect",
+        tier: ToolTier::Read,
+        summary: "Read-only ip_forward, iptables rules, and wg show public status (zero secrets).",
     },
     ToolSpec {
         name: "shell_exec_safe",
@@ -138,7 +148,9 @@ pub fn check_tool_allowed(tool_name: &str, env: EnvTier) -> Result<&'static Tool
     if spec.tier == ToolTier::GatedShell && !env.raw_shell_allowed_by_default() {
         return Err(AtlasError::new(
             ErrorCode::ContractViolation,
-            format!("tool '{tool_name}' is disabled by default in {env:?} (SEC-002)"),
+            format!(
+                "tool '{tool_name}' is disabled by default in {env:?} (SEC-002); use typed read-only tools (host_vitals, net_inspect, journal_tail, service_status, ports_inspect, fs_read_range) or request HITL approval"
+            ),
         ));
     }
     Ok(spec)

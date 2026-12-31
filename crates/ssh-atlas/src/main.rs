@@ -69,7 +69,7 @@ fn print_help() {
     println!("ssh-atlas {ATLAS_VERSION} (MIT) — Universal Remote SSH Explorer & MCP Core");
     println!("Commands:");
     println!("  daemon [start|status|restart|stop] Manage local IPC daemon");
-    println!("  mcp serve [--workspace p] Run live zero-secret stdio MCP server (18 tools)");
+    println!("  mcp serve [--workspace p] Run live zero-secret stdio MCP server (20 tools)");
     println!("  mcp init [workspace]      Emit zero-secret .agents/mcp_config.json");
     println!("  mcp catalog               List typed MCP tools and risk tiers");
     println!("  host [list|graph|add]     Manage SSH hosts and bastion topology");
@@ -113,10 +113,16 @@ fn cmd_contract(rest: &[String]) -> Result<(), AtlasError> {
     }
 }
 
-fn cmd_host(rest: &[String]) -> Result<(), AtlasError> {
+fn cmd_host(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
     let sub = rest.first().map_or("list", String::as_str);
     match sub {
         "list" => {
+            let policy_path = workspace.join(".ssh-atlas").join("policy.yaml");
+            let policy_opt = if policy_path.exists() {
+                Some(load_policy_with_extends(&policy_path)?)
+            } else {
+                None
+            };
             let path = match rest.get(1) {
                 Some(p) => PathBuf::from(p),
                 None => default_ssh_config_path().ok_or_else(|| {
@@ -131,8 +137,22 @@ fn cmd_host(rest: &[String]) -> Result<(), AtlasError> {
                     continue;
                 }
                 let hint = select_transport(entry, false);
+                let env_tier = policy_opt
+                    .as_ref()
+                    .map_or(ssh_atlas_core::EnvTier::Prod, |p| {
+                        p.classify_host(&entry.alias).0
+                    });
+                let user_part = entry
+                    .user
+                    .as_deref()
+                    .map_or_else(String::new, |u| format!(", user={u}"));
+                let pqc_label = if entry.strict_host_key_checking {
+                    "strict-kex"
+                } else {
+                    "lax-hostkey"
+                };
                 println!(
-                    "  {} (port={}, transport={hint:?})",
+                    "  {} (port={}, env={env_tier:?}, transport={hint:?}{user_part}, posture={pqc_label})",
                     entry.alias, entry.port
                 );
             }
@@ -761,7 +781,7 @@ fn run(args: &[String]) -> Result<(), AtlasError> {
             }
         }
         "contract" => cmd_contract(rest)?,
-        "host" => cmd_host(rest)?,
+        "host" => cmd_host(rest, &ws)?,
         "probe" => probe_cmd::cmd_probe(rest, &ws)?,
         "mcp" => cmd_mcp(rest)?,
         "preflight" => cmd_preflight(rest)?,

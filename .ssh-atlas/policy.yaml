@@ -29,6 +29,7 @@ scope:
   read_only:
     - "/var/lib/postgresql/**"
     - "/etc/shadow"
+    - "/etc/wireguard/**"
     - "**/.ssh/id_*"
   require_sudo_preflight:
     - "/etc/nginx/**"
@@ -39,6 +40,9 @@ scope:
     - "/etc/systemd/system/**"
     - "/etc/nftables.conf"
     - "/etc/ufw/**"
+    - "/etc/iptables/**"
+    - "/etc/logrotate.d/**"
+    - "/etc/sysctl.d/**"
 redaction:
   enabled: true
   block_raw_key_reads: true

@@ -36,14 +36,26 @@ fn cli_version_doctor_catalog_and_contract_work() {
         .output()
         .expect("version");
     assert!(ver.status.success());
-    assert!(String::from_utf8_lossy(&ver.stdout).contains("0.5.0"));
+    assert!(String::from_utf8_lossy(&ver.stdout).contains("0.6.1"));
 
     let cat = Command::new(atlas_bin())
         .args(["mcp", "catalog"])
         .output()
         .expect("catalog");
     assert!(cat.status.success());
-    assert!(String::from_utf8_lossy(&cat.stdout).contains("Typed MCP tools (18)"));
+    let cat_out = String::from_utf8_lossy(&cat.stdout);
+    assert!(cat_out.contains("Typed MCP tools (20)"));
+    assert!(cat_out.contains("host_vitals"));
+    assert!(cat_out.contains("net_inspect"));
+
+    let pf = Command::new(atlas_bin())
+        .args(["preflight", "detect", "/etc/iptables/rules.v4"])
+        .output()
+        .expect("preflight iptables");
+    assert!(pf.status.success());
+    let pf_out = String::from_utf8_lossy(&pf.stdout);
+    assert!(pf_out.contains("Iptables"));
+    assert!(pf_out.contains("lockout_sensitive=true"));
 
     let chk = Command::new(atlas_bin())
         .current_dir(&ws)
@@ -145,7 +157,10 @@ fn cli_mcp_stdio_roundtrip_and_audit_commands_work() {
     );
     assert!(lines[0].contains("2024-11-05"));
     assert!(lines[1].contains("fs_write_atomic"));
+    assert!(lines[1].contains("host_vitals"));
+    assert!(lines[1].contains("net_inspect"));
     assert!(lines[2].contains("CONTRACT_VIOLATION"));
+    assert!(lines[2].contains("host_vitals"));
     assert!(lines[3].contains("approval_id="));
 
     let verify = Command::new(atlas_bin())

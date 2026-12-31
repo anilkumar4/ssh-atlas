@@ -91,6 +91,19 @@ pub fn build_service_argv(action: &str, unit: &str) -> Result<Vec<String>, Atlas
 /// # Errors
 /// Returns [`ErrorCode::InvalidInput`] if `unit` fails allowlist validation or `lines == 0`.
 pub fn build_journal_tail_argv(unit: Option<&str>, lines: u32) -> Result<Vec<String>, AtlasError> {
+    build_journal_tail_filtered_argv(unit, lines, false, None)
+}
+
+/// Builds a safe argv invocation for `journalctl` with optional kernel (`-k`) and boot (`-b`) filters.
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `unit` fails allowlist validation or `lines == 0`.
+pub fn build_journal_tail_filtered_argv(
+    unit: Option<&str>,
+    lines: u32,
+    kernel_only: bool,
+    boot_offset: Option<i32>,
+) -> Result<Vec<String>, AtlasError> {
     let clamped = lines.clamp(1, 5000);
     if lines == 0 {
         return Err(AtlasError::new(
@@ -98,18 +111,115 @@ pub fn build_journal_tail_argv(unit: Option<&str>, lines: u32) -> Result<Vec<Str
             "journal lines must be >= 1",
         ));
     }
-    let mut argv = vec![
-        "journalctl".to_string(),
-        "--no-pager".to_string(),
-        "-n".to_string(),
-        clamped.to_string(),
-    ];
+    let mut argv = vec!["journalctl".to_string(), "--no-pager".to_string()];
+    if kernel_only {
+        argv.push("-k".to_string());
+    }
+    if let Some(offset) = boot_offset {
+        argv.push("-b".to_string());
+        argv.push(offset.clamp(-100, 0).to_string());
+    }
+    argv.push("-n".to_string());
+    argv.push(clamped.to_string());
     if let Some(u) = unit {
         validate_identifier(u, "systemd unit")?;
         argv.push("-u".to_string());
         argv.push(u.to_string());
     }
     Ok(argv)
+}
+
+/// Builds a safe argv invocation listing `systemd` timers (`systemctl list-timers`).
+#[must_use]
+pub fn build_timers_argv() -> Vec<String> {
+    vec![
+        "systemctl".to_string(),
+        "list-timers".to_string(),
+        "--all".to_string(),
+        "--no-legend".to_string(),
+        "--no-pager".to_string(),
+    ]
+}
+
+/// Builds a safe argv invocation showing unit metadata (`Type`, `OOMScoreAdjust`, `DropInPaths`, etc.).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `unit` fails allowlist validation.
+pub fn build_unit_show_argv(unit: &str) -> Result<Vec<String>, AtlasError> {
+    validate_identifier(unit, "systemd unit")?;
+    Ok(vec![
+        "systemctl".to_string(),
+        "show".to_string(),
+        "-p".to_string(),
+        "Type".to_string(),
+        "-p".to_string(),
+        "ActiveState".to_string(),
+        "-p".to_string(),
+        "UnitFileState".to_string(),
+        "-p".to_string(),
+        "Restart".to_string(),
+        "-p".to_string(),
+        "OOMScoreAdjust".to_string(),
+        "-p".to_string(),
+        "MainPID".to_string(),
+        "-p".to_string(),
+        "DropInPaths".to_string(),
+        "--".to_string(),
+        unit.to_string(),
+    ])
+}
+
+/// Builds a safe argv invocation listing `snap` services (e.g., `oracle-cloud-agent` on Ubuntu OCI).
+#[must_use]
+pub fn build_snap_services_argv() -> Vec<String> {
+    vec!["snap".to_string(), "services".to_string()]
+}
+
+/// Builds a read-only POSIX script inspecting host vitals (RAM/swap/disk, sysctl, SSH OOM score,
+/// OOM daemons, `logrotate.timer`, `/var/log/btmp` size, and recent kernel OOM hits).
+#[must_use]
+pub fn build_host_vitals_argv() -> Vec<String> {
+    let script = concat!(
+        "awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{print $1 \" \" $2 \" \" $3}' /proc/meminfo 2>/dev/null; ",
+        "echo '---disk---'; df -P / 2>/dev/null | awk 'NR==2{print \"root_used_pct=\" $5 \" avail=\" $4 \"K\"}'; ",
+        "echo '---sysctl---'; sysctl kernel.panic vm.panic_on_oom vm.swappiness net.ipv4.ip_forward 2>/dev/null || true; ",
+        "echo '---ssh_oom---'; ",
+        "if command -v systemctl >/dev/null 2>&1; then ",
+        "  p=$(systemctl show -p MainPID --value ssh.service 2>/dev/null || systemctl show -p MainPID --value sshd.service 2>/dev/null || echo 0); ",
+        "  echo \"ssh_unit_oom=$(systemctl show -p OOMScoreAdjust --value ssh.service 2>/dev/null || echo n/a)\"; ",
+        "  echo \"ssh_main_pid=$p\"; ",
+        "  if [ -n \"$p\" ] && [ \"$p\" -gt 0 ] 2>/dev/null && [ -r \"/proc/$p/oom_score_adj\" ]; then echo \"ssh_live_oom=$(cat /proc/$p/oom_score_adj)\"; fi; ",
+        "  echo '---services---'; ",
+        "  for u in earlyoom systemd-oomd logrotate.timer vpn-healthcheck.timer wg-quick@wg0 snap.oracle-cloud-agent.oracle-cloud-agent.service; do ",
+        "    st=$(systemctl is-active \"$u\" 2>/dev/null || true); echo \"$u=${st:-inactive}\"; ",
+        "  done; ",
+        "fi; ",
+        "echo '---btmp---'; ",
+        "if [ -e /var/log/btmp ]; then echo \"btmp_bytes=$(stat -c '%s' /var/log/btmp 2>/dev/null || stat -f '%z' /var/log/btmp 2>/dev/null || echo n/a)\"; else echo 'btmp_bytes=absent'; fi; ",
+        "echo '---oom_recent---'; ",
+        "if command -v journalctl >/dev/null 2>&1; then echo \"kernel_oom_hits=$(journalctl -k --no-pager -n 200 2>/dev/null | grep -ciE 'Out of memory:|Killed process [0-9]+' || true)\"; fi"
+    );
+    vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()]
+}
+
+/// Builds a strictly read-only firewall & `WireGuard` inspection script (`SEC-001`).
+///
+/// Only prints public interface/port/peer metadata via `wg show`; never reads
+/// `wg showconf`, private keys, or preshared keys.
+#[must_use]
+pub fn build_net_inspect_argv() -> Vec<String> {
+    let script = concat!(
+        "echo '---ip_forward---'; sysctl -n net.ipv4.ip_forward 2>/dev/null || echo 'n/a'; ",
+        "echo '---iptables---'; ",
+        "if command -v iptables >/dev/null 2>&1; then ",
+        "  (iptables -S INPUT 2>/dev/null || sudo -n iptables -S INPUT 2>/dev/null || echo '(iptables INPUT requires sudo)'); ",
+        "  (iptables -S FORWARD 2>/dev/null || sudo -n iptables -S FORWARD 2>/dev/null || echo '(iptables FORWARD requires sudo)'); ",
+        "  (iptables -t nat -S POSTROUTING 2>/dev/null || sudo -n iptables -t nat -S POSTROUTING 2>/dev/null || echo '(iptables nat requires sudo)'); ",
+        "else echo '(iptables not installed)'; fi; ",
+        "echo '---wireguard---'; ",
+        "if command -v wg >/dev/null 2>&1; then (wg show 2>/dev/null || sudo -n wg show 2>/dev/null || echo '(wg requires sudo)'); else echo '(wg not installed)'; fi"
+    );
+    vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()]
 }
 
 /// Builds a safe argv invocation for listing containers (`docker` or `podman`).
@@ -305,5 +415,40 @@ mod tests {
         assert_eq!(socks.len(), 1);
         assert_eq!(socks[0].local_addr, "0.0.0.0:443");
         assert!(socks[0].process.contains("nginx"));
+    }
+
+    #[test]
+    fn builds_kernel_boot_journal_timers_unit_show_and_snap_argv() {
+        assert_eq!(
+            build_journal_tail_filtered_argv(None, 200, true, Some(-1)).expect("valid"),
+            vec!["journalctl", "--no-pager", "-k", "-b", "-1", "-n", "200"]
+        );
+        assert_eq!(build_timers_argv()[1], "list-timers");
+        assert_eq!(build_snap_services_argv(), vec!["snap", "services"]);
+        let show = build_unit_show_argv("ssh.service").expect("show");
+        assert!(show.contains(&"OOMScoreAdjust".to_string()));
+        assert!(show.contains(&"DropInPaths".to_string()));
+        assert_eq!(show[show.len() - 2], "--");
+        assert_eq!(show[show.len() - 1], "ssh.service");
+        assert_eq!(
+            build_unit_show_argv("ssh.service;id").unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+    }
+
+    #[test]
+    fn vitals_and_net_inspect_stay_read_only_and_secret_free() {
+        let vitals = build_host_vitals_argv();
+        assert!(vitals[2].contains("oom_score_adj"));
+        assert!(vitals[2].contains("btmp"));
+        assert!(vitals[2].contains("kernel.panic"));
+
+        let net = build_net_inspect_argv();
+        let lower = net[2].to_ascii_lowercase();
+        assert!(lower.contains("wg show"));
+        assert!(lower.contains("iptables -s input"));
+        assert!(!lower.contains("showconf"));
+        assert!(!lower.contains("private-key"));
+        assert!(!lower.contains("preshared-key"));
     }
 }

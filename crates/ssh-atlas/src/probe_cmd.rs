@@ -13,7 +13,9 @@ use ssh_atlas_probe::os_detect::{
 };
 use ssh_atlas_probe::{
     ContainerRuntime, build_container_list_argv, build_dead_man_arm_argv,
-    build_fs_list_detailed_argv, build_journal_tail_argv, parse_ss_listening, parse_systemd_units,
+    build_fs_list_detailed_argv, build_host_vitals_argv, build_journal_tail_filtered_argv,
+    build_net_inspect_argv, build_snap_services_argv, build_timers_argv, build_unit_show_argv,
+    parse_ss_listening, parse_systemd_units,
 };
 use ssh_atlas_redact::redact_secrets;
 use ssh_atlas_snapshot::{load_persisted_snapshot, persist_snapshot};
@@ -699,7 +701,7 @@ pub fn cmd_probe(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
     let host = rest.get(1).ok_or_else(|| {
         AtlasError::new(
             ErrorCode::InvalidInput,
-            "usage: ssh-atlas probe <detect|fs|list-detailed|read|read-raw|write|rollback|upload|download|units|journal|containers|ports> <host> [args]",
+            "usage: ssh-atlas probe <detect|fs|list-detailed|read|read-raw|write|rollback|upload|download|units|timers|unit-show|snap-services|vitals|net|journal|containers|ports> <host> [args]",
         )
     })?;
     validate_host_alias(host)?;
@@ -815,9 +817,105 @@ pub fn cmd_probe(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
             let unit = rest
                 .get(2)
                 .map(String::as_str)
-                .filter(|u| !u.is_empty() && *u != "-");
-            let lines: u32 = rest.get(3).and_then(|s| s.parse().ok()).unwrap_or(100);
-            let cmd = build_journal_tail_argv(unit, lines)?;
+                .filter(|u| !u.is_empty() && *u != "-" && !u.starts_with("--"));
+            let mut lines: u32 = 100;
+            let mut kernel_only = false;
+            let mut boot_offset: Option<i32> = None;
+            let mut i = if unit.is_some() || rest.get(2).map(String::as_str) == Some("-") {
+                3usize
+            } else {
+                2usize
+            };
+            if let Some(tok) = rest.get(i) {
+                if let Ok(n) = tok.parse::<u32>() {
+                    lines = n;
+                    i += 1;
+                }
+            }
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--kernel" | "-k" => {
+                        kernel_only = true;
+                        i += 1;
+                    }
+                    "--boot" | "-b" => {
+                        let raw = rest.get(i + 1).ok_or_else(|| {
+                            AtlasError::new(
+                                ErrorCode::InvalidInput,
+                                "missing integer boot offset after --boot",
+                            )
+                        })?;
+                        let parsed: i32 = raw.parse().map_err(|_| {
+                            AtlasError::new(
+                                ErrorCode::InvalidInput,
+                                format!("invalid boot offset '{raw}'"),
+                            )
+                        })?;
+                        boot_offset = Some(parsed);
+                        i += 2;
+                    }
+                    other => {
+                        return Err(AtlasError::new(
+                            ErrorCode::InvalidInput,
+                            format!("unknown journal flag '{other}'"),
+                        ));
+                    }
+                }
+            }
+            let cmd = build_journal_tail_filtered_argv(unit, lines, kernel_only, boot_offset)?;
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            let (redacted, _) = redact_secrets(&res.stdout);
+            print!("{redacted}");
+            Ok(())
+        }
+        "timers" => {
+            let cmd = build_timers_argv();
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            print!("{}", res.stdout);
+            Ok(())
+        }
+        "unit-show" => {
+            let unit = rest.get(2).ok_or_else(|| {
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    "usage: ssh-atlas probe unit-show <host> <unit>",
+                )
+            })?;
+            let cmd = build_unit_show_argv(unit)?;
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            print!("{}", res.stdout);
+            Ok(())
+        }
+        "snap-services" => {
+            let cmd = build_snap_services_argv();
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            print!("{}", res.stdout);
+            Ok(())
+        }
+        "vitals" => {
+            let cmd = build_host_vitals_argv();
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            let (redacted, _) = redact_secrets(&res.stdout);
+            print!("{redacted}");
+            Ok(())
+        }
+        "net" => {
+            let cmd = build_net_inspect_argv();
             let res = run_openssh_command(host, &cmd)?;
             if res.exit_code != 0 {
                 return Err(format_failure(res.exit_code, &res.stderr));

@@ -23,7 +23,9 @@ use ssh_atlas_mcp::protocol::{
 use ssh_atlas_preflight::{detect_validator, is_lockout_sensitive_path};
 use ssh_atlas_probe::{
     ContainerRuntime, build_container_list_argv, build_container_logs_argv,
-    build_fs_list_detailed_argv, build_journal_tail_argv, build_service_argv, parse_systemd_units,
+    build_fs_list_detailed_argv, build_host_vitals_argv, build_journal_tail_filtered_argv,
+    build_net_inspect_argv, build_service_argv, build_snap_services_argv, build_timers_argv,
+    build_unit_show_argv, parse_systemd_units,
 };
 use ssh_atlas_redact::{redact_secrets, wrap_untrusted_remote_data};
 use ssh_atlas_snapshot::{load_persisted_snapshot, unified_diff};
@@ -282,7 +284,22 @@ fn dispatch_tool(
                         continue;
                     }
                     let hint = select_transport(&e, false);
-                    lines.push(format!("{} (port={}, transport={hint:?})", e.alias, e.port));
+                    let tier = policy_opt
+                        .as_ref()
+                        .map_or(EnvTier::Prod, |p| p.classify_host(&e.alias).0);
+                    let user_part = e
+                        .user
+                        .as_deref()
+                        .map_or_else(String::new, |u| format!(", user={u}"));
+                    let posture = if e.strict_host_key_checking {
+                        "strict-hostkey"
+                    } else {
+                        "lax-hostkey"
+                    };
+                    lines.push(format!(
+                        "{} (port={}, env={tier:?}, transport={hint:?}{user_part}, posture={posture})",
+                        e.alias, e.port
+                    ));
                 }
                 Ok(if lines.is_empty() {
                     "no concrete hosts configured".to_string()
@@ -612,17 +629,39 @@ fn dispatch_tool(
         }
         "service_status" => {
             let host = require_host(args)?;
-            let remote_cmd = if let Some(unit) = args.get("unit").map(String::as_str) {
-                build_service_argv("status", unit)?
-            } else {
-                vec![
-                    "systemctl".to_string(),
-                    "list-units".to_string(),
-                    "--type=service".to_string(),
-                    "--all".to_string(),
-                    "--no-legend".to_string(),
-                    "--plain".to_string(),
-                ]
+            let mode = args.get("mode").map_or("units", String::as_str);
+            let remote_cmd = match mode {
+                "timers" => build_timers_argv(),
+                "snap" => build_snap_services_argv(),
+                "show" => {
+                    let unit = args.get("unit").map(String::as_str).ok_or_else(|| {
+                        AtlasError::new(
+                            ErrorCode::InvalidInput,
+                            "service_status mode='show' requires arg 'unit'",
+                        )
+                    })?;
+                    build_unit_show_argv(unit)?
+                }
+                "units" => {
+                    if let Some(unit) = args.get("unit").map(String::as_str) {
+                        build_service_argv("status", unit)?
+                    } else {
+                        vec![
+                            "systemctl".to_string(),
+                            "list-units".to_string(),
+                            "--type=service".to_string(),
+                            "--all".to_string(),
+                            "--no-legend".to_string(),
+                            "--plain".to_string(),
+                        ]
+                    }
+                }
+                other => {
+                    return Err(AtlasError::new(
+                        ErrorCode::InvalidInput,
+                        format!("unknown service_status mode '{other}'"),
+                    ));
+                }
             };
             run_remote_wrapped(host, "service_status", nonce, &remote_cmd)
         }
@@ -670,7 +709,10 @@ fn dispatch_tool(
             let host = require_host(args)?;
             let unit = args.get("unit").map(String::as_str);
             let lines: u32 = args.get("lines").and_then(|s| s.parse().ok()).unwrap_or(50);
-            let remote_cmd = build_journal_tail_argv(unit, lines)?;
+            let kernel_only = args.get("kernel_only").is_some_and(|v| v == "true");
+            let boot_offset: Option<i32> = args.get("boot_offset").and_then(|s| s.parse().ok());
+            let remote_cmd =
+                build_journal_tail_filtered_argv(unit, lines, kernel_only, boot_offset)?;
             run_remote_wrapped(host, "journal_tail", nonce, &remote_cmd)
         }
         "container_list" => {
@@ -713,18 +755,22 @@ fn dispatch_tool(
             let failed_out = run_openssh_command(host, &cmd)
                 .map(|r| parse_systemd_units(&r.stdout))
                 .unwrap_or_default();
+            let vitals_out = run_openssh_command(host, &build_host_vitals_argv())
+                .map(|r| r.stdout)
+                .unwrap_or_default();
             let recent_audit =
                 read_tail_entries(&state_dir(workspace).join("audit.jsonl"), Some(host), 5)
                     .unwrap_or_default();
             let failed_names: Vec<String> = failed_out.into_iter().map(|u| u.name).collect();
             let report = format!(
-                "host={host}\nfailed_units={}\nrecent_audit_entries={}",
+                "host={host}\nfailed_units={}\nrecent_audit_entries={}\n---vitals---\n{}",
                 if failed_names.is_empty() {
                     "none".to_string()
                 } else {
                     failed_names.join(",")
                 },
-                recent_audit.len()
+                recent_audit.len(),
+                vitals_out.trim()
             );
             Ok(wrap_untrusted_remote_data(
                 &report,
@@ -732,6 +778,14 @@ fn dispatch_tool(
                 "get_host_health_impact",
                 nonce,
             ))
+        }
+        "host_vitals" => {
+            let host = require_host(args)?;
+            run_remote_wrapped(host, "host_vitals", nonce, &build_host_vitals_argv())
+        }
+        "net_inspect" => {
+            let host = require_host(args)?;
+            run_remote_wrapped(host, "net_inspect", nonce, &build_net_inspect_argv())
         }
         "shell_exec_safe" => {
             let host = require_host(args)?;
@@ -810,6 +864,7 @@ mod tests {
         )
         .expect("reply");
         assert!(reply.contains("CONTRACT_VIOLATION"));
+        assert!(reply.contains("host_vitals"));
         assert!(ledger.verify_chain().is_ok());
         assert_eq!(ledger.entries().len(), 1);
     }

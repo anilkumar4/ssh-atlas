@@ -363,7 +363,7 @@ pub fn build_initialize_response(id_literal: &str, version: &str) -> String {
     )
 }
 
-/// Builds the MCP `tools/list` response with exact JSON Schemas for all 18 tools.
+/// Builds the MCP `tools/list` response with exact JSON Schemas for all 20 tools.
 #[must_use]
 pub fn build_tools_list_response(id_literal: &str) -> String {
     let mut items = Vec::with_capacity(TOOL_CATALOG.len());
@@ -394,13 +394,13 @@ pub fn build_tools_list_response(id_literal: &str) -> String {
                 r#"{"type":"object","properties":{"host":{"type":"string"},"snapshot_id":{"type":"string"},"approval_id":{"type":"string"}},"required":["host","snapshot_id"]}"#
             }
             "service_status" => {
-                r#"{"type":"object","properties":{"host":{"type":"string"},"unit":{"type":"string"}},"required":["host"]}"#
+                r#"{"type":"object","properties":{"host":{"type":"string"},"unit":{"type":"string"},"mode":{"type":"string","enum":["units","timers","show","snap"]}},"required":["host"]}"#
             }
             "service_action" => {
                 r#"{"type":"object","properties":{"host":{"type":"string"},"unit":{"type":"string"},"action":{"type":"string","enum":["status","start","stop","restart","reload"]},"approval_id":{"type":"string"}},"required":["host","unit","action"]}"#
             }
             "journal_tail" => {
-                r#"{"type":"object","properties":{"host":{"type":"string"},"unit":{"type":"string"},"lines":{"type":"integer"}},"required":["host"]}"#
+                r#"{"type":"object","properties":{"host":{"type":"string"},"unit":{"type":"string"},"lines":{"type":"integer"},"kernel_only":{"type":"boolean"},"boot_offset":{"type":"integer"}},"required":["host"]}"#
             }
             "container_list" => {
                 r#"{"type":"object","properties":{"host":{"type":"string"},"runtime":{"type":"string","enum":["docker","podman"]}},"required":["host"]}"#
@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn builds_valid_initialize_and_exact_tools_list_schemas() {
-        let init = build_initialize_response("1", "0.5.0");
+        let init = build_initialize_response("1", "0.6.1");
         assert!(init.contains("\"protocolVersion\":\"2024-11-05\""));
         let list = build_tools_list_response("2");
         assert!(parse_json(&list).is_some(), "tools/list must be valid JSON");
@@ -487,6 +487,10 @@ mod tests {
         assert!(list.contains("\"snapshot_id\""));
         assert!(list.contains("\"approval_id\""));
         assert!(list.contains("\"runtime\""));
+        assert!(list.contains("\"host_vitals\""));
+        assert!(list.contains("\"net_inspect\""));
+        assert!(list.contains("\"kernel_only\""));
+        assert!(list.contains("\"boot_offset\""));
         assert!(parse_json("1.").is_none(), "trailing decimal rejected");
         assert!(parse_json("1e").is_none(), "empty exponent rejected");
     }

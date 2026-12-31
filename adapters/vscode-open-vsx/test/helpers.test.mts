@@ -5,6 +5,7 @@ import {
   isSafeHostTarget,
   joinPosix,
   requiresProdConfirmation,
+  resolveBinaryPath,
   sha256Hex,
 } from "../src/helpers.ts";
 
@@ -37,6 +38,25 @@ describe("ssh-atlas VS Code adapter helpers", () => {
     assert.equal(
       sha256Hex(Buffer.from("abc", "utf8")),
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+  });
+
+  it("resolves bundled platform binary before PATH and respects explicit override", () => {
+    assert.equal(
+      resolveBinaryPath("/custom/ssh-atlas", "/ext", "linux", () => true),
+      "/custom/ssh-atlas",
+    );
+    assert.equal(
+      resolveBinaryPath("ssh-atlas", "C:\\ext\\", "win32", (p) => p === "C:\\ext\\bin\\ssh-atlas.exe"),
+      "C:\\ext\\bin\\ssh-atlas.exe",
+    );
+    assert.equal(
+      resolveBinaryPath("ssh-atlas", "/ext", "linux", (p) => p === "/ext/bin/ssh-atlas"),
+      "/ext/bin/ssh-atlas",
+    );
+    assert.equal(
+      resolveBinaryPath("ssh-atlas", "/ext", "linux", () => false),
+      "ssh-atlas",
     );
   });
 });

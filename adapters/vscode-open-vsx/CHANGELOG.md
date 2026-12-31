@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.1 — 2026-12-31
+- Switched VS Code Marketplace publishing in `.github/workflows/release.yml` to **zero-PAT OIDC Trusted Publishing** (`@vscode/vsce@^4 --oidc`, least-privilege `id-token: write`).
+- Shipped all 4 platform-specific bundled VSIXes (`win32-x64`, `linux-x64`, `darwin-arm64`, `darwin-x64`) cleanly to both **VS Code Marketplace** and **Open VSX Registry** (patch bump following initial manual `win32-x64` `0.6.0` portal upload).
+
+## 0.6.0 — 2026-12-31
+- **Zero-setup platform VSIX bundles:** Bundled the matching `ssh-atlas` Rust binary per platform (`win32-x64`, `linux-x64`, `darwin-arm64`, `darwin-x64`), added `resolveBinaryPath()` fallback (explicit `sshAtlas.binaryPath` override → bundled `bin/ssh-atlas[.exe]` → `PATH`), and surfaced a clear `ENOENT` hint.
+- **Dual-store CI/CD release pipeline:** Added strict tag/`Cargo.toml`/`package.json`/`CHANGELOG.md` version check, `npm audit --omit=dev`, per-platform VSIX packaging, and automated publishing to **VS Code Marketplace** (`@vscode/vsce`) and **Open VSX Registry** (`ovsx`).
+- **Marketplace polish:** Updated `categories` to `["AI", "Visualization", "Other"]` and excluded `media/banner.jpg` from `.vsix` (loaded via GitHub raw URL).
+- **20 typed MCP tools (+2 read-only SRE tools):** Added `host_vitals` (RAM/swap/disk, `sysctl`, live SSH `oom_score_adj`, `earlyoom`/`systemd-oomd`/`logrotate.timer`, `/var/log/btmp` size, kernel OOM count) and `net_inspect` (`ip_forward`, `iptables`, `wg show` public metadata only — zero private/preshared keys).
+- **Richer `host_list` & denial hints:** Fixed `host_list` (CLI + MCP) to include `env`, `user`, `transport`, and host-key posture; `shell_exec_safe` denials in `Prod`/`Staging` now point to typed read-only tools or HITL approval.
+- **Systemd timers, snap, drop-ins & kernel/boot journals:** Added `service_status` `mode` (`units|timers|show|snap`), `journal_tail` `kernel_only` (`-k`) & `boot_offset` (`-b -1`), CLI `probe vitals|net|timers|unit-show|snap-services`, and `Server X-Ray` sections for **Host Vitals**, **Systemd Timers**, and **Firewall & WireGuard**.
+- **Expanded preflight validators & policy hardening:** Added `logrotate -d`, `iptables-restore --test` / `ip6tables-restore --test` (dead-man's switch lockout-sensitive), `systemd` drop-in INI check (`/etc/systemd/system/*.d/*.conf`), and `sysctl` syntax check; added `/etc/wireguard/**` to default `read_only` and `/etc/iptables/**`, `/etc/logrotate.d/**`, `/etc/sysctl.d/**` to `require_sudo_preflight`.
+
 ## 0.5.0 — 2026-12-30
 - Fixed subprocess pipe deadlock (concurrent stdin/stdout/stderr threads), raw-byte `read-raw` (2 MiB cap), and `vscode.Uri.from()` for remote paths with spaces/`#`/`?`/`%`.
 - Enforced fail-closed `.ssh-atlas/policy.yaml` validation on ALL MCP tools, `RequireGate` approval checks on `probe write`, fixed `--sudo` staging in root-owned directories, SELinux context preservation, and dead-man's switch arm/disarm on lockout-sensitive files.

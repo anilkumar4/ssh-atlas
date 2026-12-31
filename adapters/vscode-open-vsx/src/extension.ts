@@ -1,6 +1,6 @@
 /**
- * ssh-atlas v0.5.0 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
- * + OS-adaptive Server X-Ray + contract-gated MCP companion.
+ * ssh-atlas v0.6.1 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
+ * + OS-adaptive Server X-Ray + SRE vitals/firewall views + contract-gated MCP companion.
  *
  * Works identically in Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae.
  */
@@ -14,11 +14,25 @@ import {
   isSafeHostTarget,
   joinPosix,
   requiresProdConfirmation,
+  resolveBinaryPath,
   sha256Hex,
 } from "./helpers";
 
+let extensionRoot = "";
+let ensuredExecBit = false;
+
 function getBinary(): string {
-  return vscode.workspace.getConfiguration("sshAtlas").get<string>("binaryPath", "ssh-atlas");
+  const configured = vscode.workspace.getConfiguration("sshAtlas").get<string>("binaryPath", "ssh-atlas");
+  const resolved = resolveBinaryPath(configured, extensionRoot, process.platform, (p) => fs.existsSync(p));
+  if (!ensuredExecBit && process.platform !== "win32" && extensionRoot && resolved.startsWith(extensionRoot)) {
+    try {
+      fs.chmodSync(resolved, 0o755);
+      ensuredExecBit = true;
+    } catch {
+      // Best-effort only; surface actual spawn error if non-executable.
+    }
+  }
+  return resolved;
 }
 
 function wsPath(): string | undefined {
@@ -33,6 +47,11 @@ function runAtlasBuffer(args: string[], cwd?: string, stdin?: Uint8Array): Promi
       { cwd, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, encoding: "buffer" },
       (err, stdout, stderr) => {
         if (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code === "ENOENT") {
+            reject(new Error("ssh-atlas binary not found — install a platform VSIX or set sshAtlas.binaryPath in Settings"));
+            return;
+          }
           const msg = Buffer.isBuffer(stderr) ? stderr.toString("utf8") : String(stderr || err.message);
           reject(new Error(msg.trim()));
           return;
@@ -225,6 +244,7 @@ class HostsProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
     } catch (err) {
       const note = new vscode.TreeItem(`Check sshAtlas.binaryPath: ${(err as Error).message}`);
       note.iconPath = new vscode.ThemeIcon("warning");
+      note.command = { command: "sshAtlas.doctor", title: "Run SSH Atlas Doctor" };
       items.push(note);
     }
     return items;
@@ -234,6 +254,9 @@ class HostsProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
 type XRayKind =
   | "section-files"
   | "section-units"
+  | "section-timers"
+  | "section-vitals"
+  | "section-net"
   | "section-containers"
   | "section-ports"
   | "dir"
@@ -254,6 +277,9 @@ class XRayNode extends vscode.TreeItem {
     this.description = description;
     if (kind === "section-files") this.iconPath = new vscode.ThemeIcon("folder-library");
     else if (kind === "section-units") this.iconPath = new vscode.ThemeIcon("settings-gear");
+    else if (kind === "section-timers") this.iconPath = new vscode.ThemeIcon("clock");
+    else if (kind === "section-vitals") this.iconPath = new vscode.ThemeIcon("pulse");
+    else if (kind === "section-net") this.iconPath = new vscode.ThemeIcon("shield");
     else if (kind === "section-containers") this.iconPath = new vscode.ThemeIcon("package");
     else if (kind === "section-ports") this.iconPath = new vscode.ThemeIcon("radio-tower");
     else if (kind === "dir") this.iconPath = new vscode.ThemeIcon("folder");
@@ -317,9 +343,12 @@ class XRayProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
       return [
         header,
         new XRayNode(`Files (${this.rootPath})`, "section-files", vscode.TreeItemCollapsibleState.Expanded, this.rootPath),
+        new XRayNode("Host Vitals (RAM / OOM / Sysctl)", "section-vitals", vscode.TreeItemCollapsibleState.Collapsed),
         new XRayNode("Services / Units", "section-units", vscode.TreeItemCollapsibleState.Collapsed),
+        new XRayNode("Systemd Timers", "section-timers", vscode.TreeItemCollapsibleState.Collapsed),
         new XRayNode("Docker / Podman", "section-containers", vscode.TreeItemCollapsibleState.Collapsed),
         new XRayNode("Listening Sockets", "section-ports", vscode.TreeItemCollapsibleState.Collapsed),
+        new XRayNode("Firewall & WireGuard", "section-net", vscode.TreeItemCollapsibleState.Collapsed),
       ];
     }
     if (!(element instanceof XRayNode)) return [];
@@ -363,6 +392,21 @@ class XRayProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
         const out = (await runAtlas(["probe", "ports", host], wsPath())).trimEnd();
         if (!out) return [new XRayNode("(no listening sockets)", "info", vscode.TreeItemCollapsibleState.None)];
         return out.split("\n").map((line) => new XRayNode(line.replace(/\t/g, "  "), "info", vscode.TreeItemCollapsibleState.None));
+      }
+      if (element.kind === "section-timers") {
+        const out = (await runAtlas(["probe", "timers", host], wsPath())).trimEnd();
+        if (!out) return [new XRayNode("(no timers)", "info", vscode.TreeItemCollapsibleState.None)];
+        return out.split("\n").slice(0, 50).map((line) => new XRayNode(line.trim(), "info", vscode.TreeItemCollapsibleState.None));
+      }
+      if (element.kind === "section-vitals") {
+        const out = (await runAtlas(["probe", "vitals", host], wsPath())).trimEnd();
+        if (!out) return [new XRayNode("(no vitals returned)", "info", vscode.TreeItemCollapsibleState.None)];
+        return out.split("\n").filter((l) => l.trim().length > 0).map((line) => new XRayNode(line.trim(), "info", vscode.TreeItemCollapsibleState.None));
+      }
+      if (element.kind === "section-net") {
+        const out = (await runAtlas(["probe", "net", host], wsPath())).trimEnd();
+        if (!out) return [new XRayNode("(no firewall/wireguard info)", "info", vscode.TreeItemCollapsibleState.None)];
+        return out.split("\n").filter((l) => l.trim().length > 0).map((line) => new XRayNode(line.trim(), "info", vscode.TreeItemCollapsibleState.None));
       }
     } catch (err) {
       const node = new XRayNode(`Error: ${(err as Error).message}`, "info", vscode.TreeItemCollapsibleState.None);
@@ -463,6 +507,7 @@ function launchSshTerminal(host: string): void {
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  extensionRoot = context.extensionPath;
   const output = vscode.window.createOutputChannel("SSH Atlas");
   const hostsProvider = new HostsProvider();
   const xrayProvider = new XRayProvider();

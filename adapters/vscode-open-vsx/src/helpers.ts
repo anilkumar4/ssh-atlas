@@ -27,3 +27,24 @@ export function requiresProdConfirmation(alias: string): boolean {
   // Fail-closed: mirror Rust contract default where unmatched hosts are treated as Prod.
   return grp === "Prod" || grp === "Other";
 }
+
+export function resolveBinaryPath(
+  configured: string,
+  extensionPath: string,
+  platform: string,
+  existsFn: (p: string) => boolean,
+): string {
+  const trimmed = configured.trim();
+  if (trimmed && trimmed !== "ssh-atlas") {
+    return trimmed;
+  }
+  if (extensionPath) {
+    const exeName = platform === "win32" ? "ssh-atlas.exe" : "ssh-atlas";
+    const sep = platform === "win32" ? "\\" : "/";
+    const bundled = `${extensionPath.replace(/[\\/]+$/, "")}${sep}bin${sep}${exeName}`;
+    if (existsFn(bundled)) {
+      return bundled;
+    }
+  }
+  return trimmed || "ssh-atlas";
+}

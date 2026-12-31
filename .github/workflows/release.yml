@@ -5,11 +5,38 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  verify-version:
+    name: Verify tag, manifests, changelog & supply chain
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enforce zero external Rust crates
+        shell: bash
+        run: |
+          if grep -q '^source = ' Cargo.lock; then
+            echo "FAIL: external crate detected in Cargo.lock"
+            exit 1
+          fi
+          echo "PASS: Cargo.lock contains zero external crates"
+      - name: Verify version matches tag across manifests
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          CARGO_VER=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
+          PKG_VER=$(node -p "require('./adapters/vscode-open-vsx/package.json').version")
+          CL_VER=$(grep -m1 -oE '^## [0-9]+\.[0-9]+\.[0-9]+' adapters/vscode-open-vsx/CHANGELOG.md | awk '{print $2}')
+          echo "tag=$TAG_VER cargo=$CARGO_VER package=$PKG_VER changelog=$CL_VER"
+          if [[ "$TAG_VER" != "$CARGO_VER" || "$TAG_VER" != "$PKG_VER" || "$TAG_VER" != "$CL_VER" ]]; then
+            echo "FAIL: version mismatch"
+            exit 1
+          fi
+
   build-binaries:
     name: Build static binary (${{ matrix.target }})
+    needs: verify-version
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -17,15 +44,19 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            vsce_target: linux-x64
             ext: ""
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            vsce_target: win32-x64
             ext: ".exe"
           - os: macos-latest
             target: aarch64-apple-darwin
+            vsce_target: darwin-arm64
             ext: ""
           - os: macos-latest
             target: x86_64-apple-darwin
+            vsce_target: darwin-x64
             ext: ""
     steps:
       - uses: actions/checkout@v4
@@ -50,34 +81,71 @@ jobs:
           (cd dist && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
       - uses: actions/upload-artifact@v4
         with:
-          name: ssh-atlas-${{ matrix.target }}
+          name: bin-${{ matrix.vsce_target }}
           path: dist/*
 
   build-vsix:
-    name: Build Open VSX / VS Code VSIX
+    name: Build platform VSIX (${{ matrix.vsce_target }})
+    needs: build-binaries
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: adapters/vscode-open-vsx
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - vsce_target: linux-x64
+            rust_target: x86_64-unknown-linux-gnu
+            ext: ""
+          - vsce_target: win32-x64
+            rust_target: x86_64-pc-windows-msvc
+            ext: ".exe"
+          - vsce_target: darwin-arm64
+            rust_target: aarch64-apple-darwin
+            ext: ""
+          - vsce_target: darwin-x64
+            rust_target: x86_64-apple-darwin
+            ext: ""
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npx --yes @vscode/vsce package --no-dependencies
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-${{ matrix.vsce_target }}
+          path: downloaded-bin
+      - name: Stage bundled binary
+        shell: bash
+        run: |
+          mkdir -p adapters/vscode-open-vsx/bin
+          SRC="downloaded-bin/ssh-atlas-${GITHUB_REF_NAME}-${{ matrix.rust_target }}${{ matrix.ext }}"
+          DST="adapters/vscode-open-vsx/bin/ssh-atlas${{ matrix.ext }}"
+          cp "$SRC" "$DST"
+          if [[ -z "${{ matrix.ext }}" ]]; then
+            chmod 755 "$DST"
+          fi
+      - name: Typecheck, test, audit, build & package VSIX
+        working-directory: adapters/vscode-open-vsx
+        shell: bash
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+          npm audit --omit=dev
+          npx --yes @vscode/vsce package --no-dependencies \
+            --target "${{ matrix.vsce_target }}" \
+            -o "ssh-atlas-${{ matrix.vsce_target }}-${GITHUB_REF_NAME}.vsix"
       - uses: actions/upload-artifact@v4
         with:
-          name: ssh-atlas-vsix
-          path: adapters/vscode-open-vsx/*.vsix
+          name: vsix-${{ matrix.vsce_target }}
+          path: adapters/vscode-open-vsx/ssh-atlas-${{ matrix.vsce_target }}-${GITHUB_REF_NAME}.vsix
 
   publish-release:
     name: Publish GitHub Release
     needs: [build-binaries, build-vsix]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -87,3 +155,40 @@ jobs:
         with:
           files: release-assets/*
           generate_release_notes: true
+
+  publish-marketplaces:
+    name: Publish to VS Code Marketplace (OIDC) & Open VSX
+    needs: [publish-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vsix-*
+          path: vsix-assets
+          merge-multiple: true
+      - name: Publish platform VSIXes to VS Code Marketplace via Trusted Publishing (OIDC)
+        shell: bash
+        run: |
+          for vsix in vsix-assets/*.vsix; do
+            echo "Publishing $vsix to VS Code Marketplace (OIDC)..."
+            npx --yes @vscode/vsce@^4 publish --packagePath "$vsix" --oidc
+          done
+      - name: Publish platform VSIXes to Open VSX Registry
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        shell: bash
+        run: |
+          if [[ -z "$OVSX_PAT" ]]; then
+            echo "SKIP: OVSX_PAT secret is not configured"
+            exit 0
+          fi
+          for vsix in vsix-assets/*.vsix; do
+            echo "Publishing $vsix to Open VSX Registry..."
+            npx --yes ovsx publish --packagePath "$vsix" -p "$OVSX_PAT"
+          done
