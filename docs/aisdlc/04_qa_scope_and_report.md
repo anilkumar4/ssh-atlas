@@ -2,7 +2,7 @@
 
 > **Owner Persona:** `aisdlc-qa-engineer`  
 > **Mode:** `brownfield_verified` (Unit + CLI/MCP Integration + Adapter Tests Executed; Zero External Crates Enforced)  
-> **Status:** `v0.7.0` Hardened & Verified  
+> **Status:** `v0.8.0` Hardened & Verified  
 > **Linked Docs:** [`01_prd_and_backlog.md`](01_prd_and_backlog.md) · [`03_tech_spec_and_tasks.md`](03_tech_spec_and_tasks.md) · [`05_security_and_compliance.md`](05_security_and_compliance.md)
 
 ---
@@ -46,8 +46,8 @@
 
 ---
 
-## 4. Release Verdict (`v0.7.0`)
+## 4. Release Verdict (`v0.8.0`)
 - **Decision:** `GO for Zero-External-Crate Core & Adapter Release`
-- **Executed:** **`v0.7.0` QA PASS** — Zero-external-crates `Cargo.lock` guard, Rust workspace (`fmt`/`clippy -D warnings`/`test --workspace`, incl. 20 MCP tools & 13 preflight validators), VS Code adapter (`tsc --noEmit`/`node --test` 7/7/`esbuild`/`npm audit --omit=dev` 0 vulns), AISDLC traceability `8/8`, and secret scan.
+- **Executed:** **`v0.8.0` QA PASS** — Zero-external-crates `Cargo.lock` guard, Rust workspace (`fmt`/`clippy -D warnings`/`test --workspace`, incl. 20 MCP tools, 13 preflight validators, and safe `probe git-*`), VS Code adapter (`tsc --noEmit`/`node --test` 9/9/`esbuild`/`npm audit --omit=dev` 0 vulns), AISDLC traceability `8/8`, and secret scan.
 - **Out of Scope:** Docker SSH testbed is out of scope; all unit, CLI/MCP integration, and adapter tests run directly without Docker.
 - **Residual Risks & Rollback Trigger:** Any P0/P1 failure in `TC-05`, `TC-07`, `TC-08`, `TC-11`, `TC-12`, `TC-15`, `TC-16`, or `TC-17` triggers automatic `NO-GO`.

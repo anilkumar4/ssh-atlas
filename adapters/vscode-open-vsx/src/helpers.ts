@@ -179,3 +179,69 @@ export function escapeHtml(input: string): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+
+export interface AddHostPayload {
+  alias: string;
+  hostname: string;
+  user: string;
+  port: string;
+  jump: string;
+  identity: string;
+  inspectAfter: boolean;
+  installKeyAfter: boolean;
+}
+
+export interface ValidatedHostArgs {
+  args: string[];
+  alias: string;
+  inspectAfter: boolean;
+  installKeyAfter: boolean;
+}
+
+export function validateAddHostPayload(
+  payload: AddHostPayload,
+): { ok: true; value: ValidatedHostArgs } | { ok: false; error: string } {
+  const alias = payload.alias.trim();
+  const hostname = payload.hostname.trim();
+  const user = payload.user.trim();
+  const portRaw = payload.port.trim() || "22";
+  const jump = payload.jump.trim();
+  const identity = payload.identity.trim();
+
+  if (!isSafeHostTarget(alias)) {
+    return { ok: false, error: "Alias is required (letters, digits, '.', '_', '-', '@', ':'; must not start with '-')." };
+  }
+  if (!isSafeHostTarget(hostname)) {
+    return { ok: false, error: "HostName or IP is required and must be a valid host token." };
+  }
+  if (!user || /[\r\n\0]/.test(user)) {
+    return { ok: false, error: "SSH User is required (no newlines or control characters)." };
+  }
+  if (!/^\d+$/.test(portRaw)) {
+    return { ok: false, error: "Port must be an integer between 1 and 65535." };
+  }
+  const port = Number.parseInt(portRaw, 10);
+  if (port < 1 || port > 65535) {
+    return { ok: false, error: "Port must be between 1 and 65535." };
+  }
+  if (jump && !jump.split(",").every((h) => isSafeHostTarget(h.trim()))) {
+    return { ok: false, error: "ProxyJump contains an invalid host alias." };
+  }
+  if (identity && /[\r\n\0]/.test(identity)) {
+    return { ok: false, error: "IdentityFile path contains invalid characters." };
+  }
+
+  const args = ["host", "add", "--alias", alias, "--hostname", hostname, "--user", user, "--port", String(port)];
+  if (jump) args.push("--jump", jump);
+  if (identity) args.push("--identity", identity);
+
+  return {
+    ok: true,
+    value: {
+      args,
+      alias,
+      inspectAfter: Boolean(payload.inspectAfter),
+      installKeyAfter: Boolean(payload.installKeyAfter),
+    },
+  };
+}

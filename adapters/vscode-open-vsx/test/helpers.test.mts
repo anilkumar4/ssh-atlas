@@ -10,7 +10,14 @@ import {
   requiresProdConfirmation,
   resolveBinaryPath,
   sha256Hex,
+  validateAddHostPayload,
 } from "../src/helpers.ts";
+import {
+  buildDebugLaunchConfig,
+  buildRemoteTaskCommand,
+  parseGitStatusPorcelain,
+  posixQuote,
+} from "../src/workspace_bridge.ts";
 
 describe("ssh-atlas VS Code adapter helpers", () => {
   it("blocks option injection and shell metacharacters in host targets", () => {
@@ -107,5 +114,82 @@ describe("ssh-atlas VS Code adapter helpers", () => {
     assert.equal(v.services.length, 2);
     assert.equal(v.services[0].state, "active");
     assert.equal(escapeHtml("<script>'x'&\"y\"</script>"), "&lt;script&gt;&#39;x&#39;&amp;&quot;y&quot;&lt;/script&gt;");
+  });
+
+  it("builds remote debug launch configs, git porcelain parser, and safe task command", () => {
+    const py = buildDebugLaunchConfig("debugpy", "dev-01", 5678, "/srv/app");
+    assert.equal(py.type, "debugpy");
+    assert.deepEqual(py.connect, { host: "127.0.0.1", port: 5678 });
+
+    const go = buildDebugLaunchConfig("dlv", "dev-01", 2345, "/srv/go");
+    assert.equal(go.mode, "remote");
+    assert.equal(go.remotePath, "/srv/go");
+
+    const status = parseGitStatusPorcelain("## main...origin/main\n M src/app.py\nR  old.txt -> new.txt\n?? notes.md\n");
+    assert.equal(status.branch, "main...origin/main");
+    assert.equal(status.changes.length, 3);
+    assert.equal(status.changes[0].file, "src/app.py");
+    assert.equal(status.changes[1].file, "new.txt");
+
+    assert.equal(posixQuote("/srv/my'app"), "'/srv/my'\\''app'");
+    assert.equal(buildRemoteTaskCommand("/srv/app", "cargo test"), "cd -- '/srv/app' && cargo test");
+  });
+
+  it("validates Add New SSH Host form payload and escapes webview options", () => {
+    const ok = validateAddHostPayload({
+      alias: "n8n-host",
+      hostname: "161.118.167.192",
+      user: "ubuntu",
+      port: "22",
+      jump: "bastion-01",
+      identity: "C:\\Users\\test\\key",
+      inspectAfter: true,
+      installKeyAfter: false,
+    });
+    assert.equal(ok.ok, true);
+    if (ok.ok) {
+      assert.deepEqual(ok.value.args, [
+        "host",
+        "add",
+        "--alias",
+        "n8n-host",
+        "--hostname",
+        "161.118.167.192",
+        "--user",
+        "ubuntu",
+        "--port",
+        "22",
+        "--jump",
+        "bastion-01",
+        "--identity",
+        "C:\\Users\\test\\key",
+      ]);
+    }
+    assert.equal(
+      validateAddHostPayload({
+        alias: "-oProxyCommand=evil",
+        hostname: "1.2.3.4",
+        user: "ubuntu",
+        port: "22",
+        jump: "",
+        identity: "",
+        inspectAfter: false,
+        installKeyAfter: false,
+      }).ok,
+      false,
+    );
+    assert.equal(
+      validateAddHostPayload({
+        alias: "dev-01",
+        hostname: "1.2.3.4",
+        user: "ubuntu",
+        port: "99999",
+        jump: "",
+        identity: "",
+        inspectAfter: false,
+        installKeyAfter: false,
+      }).ok,
+      false,
+    );
   });
 });

@@ -129,7 +129,7 @@ allow_exceptions: false
 
 ---
 
-## 5. Implemented `v0.7.0` Hardening & Full Surface (Zero-Dep Core)
+## 5. Implemented `v0.8.0` Hardening & Full Surface (Zero-Dep Core)
 - `crates/ssh-atlas-transport/src/runner.rs`: Concurrent deadlock-free stdin/stdout/stderr collection, raw-byte `read-raw` (2 MiB cap), child kill on truncation, hardened `ssh`/`scp` argv builders (`BatchMode=yes`, `StrictHostKeyChecking=yes`, `ForwardAgent=no`).
 - `crates/ssh-atlas-sshconfig/src/lib.rs`: Recursive `Include` expansion (cycle-guarded), `Host *` default inheritance, and properly scoped `Match exec` handling.
 - `crates/ssh-atlas-contract/src/lib.rs`: `extends` inheritance (parent key blocks cannot be weakened), inline `#` comment support, `.env`/`*.key`/`.aws/credentials`/`.pgpass`/`/etc/gshadow` read blocking, and `/etc/sudoers.d/**` preflight rule in `.ssh-atlas/policy.yaml`.
@@ -140,7 +140,7 @@ allow_exceptions: false
 - `crates/ssh-atlas-mcp/src/protocol.rs` + `crates/ssh-atlas/src/mcp_runtime.rs`: Structural RFC 8259 JSON-RPC 2.0 parser, accurate schemas & live dispatch for **all 20 typed tools** (incl. `host_vitals`, `net_inspect`), fail-closed contract enforcement, single-use diff-hash-bound `ApprovalBroker`.
 - `crates/ssh-atlas/src/daemon_cmd.rs`: Local zero-TCP IPC daemon (`start|status|restart|stop`, Unix socket `0600` in `0700` dir on Linux/macOS).
 - Zero-external-crates guard in `scripts/run_qa_checks.ps1` and `.github/workflows/ci.yml` (`Cargo.lock` contains zero `source =` entries).
-- `adapters/vscode-open-vsx/` (`v0.7.0`): `helpers.ts` + `vitals_view.ts` + `node --test` suite (7/7), bundled platform binary resolver (`resolveBinaryPath`), GUI HITL Approval Inbox, in-memory `sshatlas-diff:` `vscode.diff` on `DRIFT_CONFLICT`, CSP-locked zero-script Host Vitals Dashboard, 1-click `.agents/mcp_config.json` setup, `vscode.Uri.from()`, raw-buffer `readFile`, cached `stat()`, `onDidCloseTerminal` cleanup, fail-closed `MultiExec` confirmation.
+- `adapters/vscode-open-vsx/` (`v0.8.0`): `helpers.ts` + `vitals_view.ts` + `workspace_bridge.ts` + `add_host_view.ts` + `node --test` suite (9/9), bundled platform binary resolver (`resolveBinaryPath`), GUI HITL Approval Inbox, in-memory `sshatlas-diff:` `vscode.diff` on `DRIFT_CONFLICT`, CSP-locked zero-script Host Vitals Dashboard, 1-click `.agents/mcp_config.json` setup, Remote Git Status/Log/Diff, Remote Debug Attach Wizard (`debugpy`/`node`/`dlv`/`gdbserver`), Remote Task Runner, `vscode.Uri.from()`, raw-buffer `readFile`, cached `stat()`, `onDidCloseTerminal` cleanup, fail-closed `MultiExec` confirmation.
 
 ---
 

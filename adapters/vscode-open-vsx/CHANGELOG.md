@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 — 2026-12-31
+- **Phase 1A Workspace Bridge (Zero Proposed APIs, Zero Remote Node Daemon):**
+  - **Remote Debug Attach Wizard (`sshAtlas.attachDebugger`):** Hardened SSH `-L 127.0.0.1` tunnel + `.vscode/launch.json` generator/merger for **Python (`debugpy`)**, **Node.js (`--inspect`)**, **Go (`dlv`)**, and **C/C++/Rust (`gdbserver`)**.
+  - **Remote Git Status, Log & Diff (`sshAtlas.remoteGit` + `probe git-status|git-log|git-diff`):** Strictly read-only, `--no-ext-diff`, `--no-color`, path/option-injection guarded, contract read-block enforced, and secret-redacted.
+  - **Remote Build / Test Task Runner (`sshAtlas.runRemoteTask`):** POSIX-quoted working directory, Prod modal confirmation, dedicated SSH terminal.
+- **Single-Screen "Add New SSH Host" Form Webview (`sshAtlas.addHost`):** Replaces 6 sequential `InputBox` popups with one nonce-locked CSP form featuring a `ProxyJump` dropdown, native `IdentityFile` Browse picker (path only, zero passwords), live `~/.ssh/config` preview, inline validation (preserving inputs on error), and post-save X-Ray / Install SSH Key toggles.
+- **Track 2 Ecosystem Foundations:**
+  - Added Official MCP Registry manifest (`server.json`, schema `2025-12-11`), `COMPATIBILITY.md`, GitHub Issue Templates (`feature_request.md`, `host_compatibility.md`), and live VS Code Marketplace / Open VSX / GitHub Stars / CI badges in READMEs.
+
 ## 0.7.0 — 2026-12-31
 - **GUI HITL Approval Inbox (`Contracts & Audit`):** Lists persisted `Pending` approval tickets (`appr_*`) with SHA-256 diff-hash tooltip and inline **Approve** (modal confirmation) / **Reject** actions.
 - **Native Side-by-Side Diff on `DRIFT_CONFLICT`:** Safe `Ctrl+S` saves that detect out-of-band remote edits now offer **Open Diff**, launching `vscode.diff` via an in-memory read-only `sshatlas-diff:` provider (zero temp files written to disk).

@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn builds_valid_initialize_and_exact_tools_list_schemas() {
-        let init = build_initialize_response("1", "0.7.0");
+        let init = build_initialize_response("1", "0.8.0");
         assert!(init.contains("\"protocolVersion\":\"2024-11-05\""));
         let list = build_tools_list_response("2");
         assert!(parse_json(&list).is_some(), "tools/list must be valid JSON");

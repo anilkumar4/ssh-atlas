@@ -2,7 +2,7 @@
   "name": "ssh-atlas",
   "displayName": "SSH Atlas",
   "description": "Agentless Remote SSH Explorer, Server X-Ray, SRE vitals, safe Ctrl+S editing & contract-gated MCP (zero external crates).",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "license": "MIT",
   "publisher": "anilkumar4",
   "icon": "media/icon.png",
@@ -103,7 +103,10 @@
       { "command": "sshAtlas.verifyAudit", "title": "SSH Atlas: Verify Audit Ledger" },
       { "command": "sshAtlas.openVitalsDashboard", "title": "SSH Atlas: Open Host Vitals Dashboard", "icon": "$(dashboard)" },
       { "command": "sshAtlas.approveTicket", "title": "Approve HITL Ticket", "icon": "$(check)" },
-      { "command": "sshAtlas.rejectTicket", "title": "Reject HITL Ticket", "icon": "$(close)" }
+      { "command": "sshAtlas.rejectTicket", "title": "Reject HITL Ticket", "icon": "$(close)" },
+      { "command": "sshAtlas.attachDebugger", "title": "SSH Atlas: Attach Remote Debugger (SSH Tunnel)", "icon": "$(debug-alt)" },
+      { "command": "sshAtlas.remoteGit", "title": "SSH Atlas: Remote Git Status & Diff", "icon": "$(git-branch)" },
+      { "command": "sshAtlas.runRemoteTask", "title": "SSH Atlas: Run Remote Build / Test Task", "icon": "$(play)" }
     ],
     "menus": {
       "view/title": [
@@ -125,6 +128,9 @@
         { "command": "sshAtlas.approveTicket", "when": "view == sshAtlas.contracts && viewItem == pendingApproval", "group": "inline@1" },
         { "command": "sshAtlas.rejectTicket", "when": "view == sshAtlas.contracts && viewItem == pendingApproval", "group": "inline@2" },
         { "command": "sshAtlas.openVitalsDashboard", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@3" },
+        { "command": "sshAtlas.remoteGit", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@4" },
+        { "command": "sshAtlas.attachDebugger", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@5" },
+        { "command": "sshAtlas.runRemoteTask", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@6" },
         { "command": "sshAtlas.editRemoteFile", "when": "view == sshAtlas.xray && viewItem == remoteFile", "group": "inline@1" },
         { "command": "sshAtlas.editRemoteFileSudo", "when": "view == sshAtlas.xray && viewItem == remoteFile", "group": "1_edit@2" },
         { "command": "sshAtlas.downloadFile", "when": "view == sshAtlas.xray && viewItem == remoteFile", "group": "inline@2" },

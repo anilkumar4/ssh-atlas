@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.anilkumar4/ssh-atlas",
+  "title": "SSH Atlas",
+  "description": "Zero-secret, contract-gated SSH MCP server (20 typed tools, preflight, rollback, audit).",
+  "version": "0.8.0",
+  "repository": {
+    "url": "https://github.com/anilkumar4/ssh-atlas",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/anilkumar4/ssh-atlas"
+}

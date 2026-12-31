@@ -305,6 +305,109 @@ pub fn build_same_dir_stage_argv() -> Vec<String> {
     ]
 }
 
+/// Validates an absolute POSIX repository path (rejects empty, relative, NUL, or control chars).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if invalid.
+pub fn validate_repo_path(path: &str) -> Result<(), AtlasError> {
+    if path.is_empty()
+        || !path.starts_with('/')
+        || path.len() > 1024
+        || path.chars().any(char::is_control)
+    {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("invalid remote repository path '{path}' (expected absolute POSIX path)"),
+        ));
+    }
+    Ok(())
+}
+
+/// Validates a relative file path inside a Git repository (blocks option injection & `..` traversal).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if empty, starts with `-` or `/`, contains `..`, or control chars.
+pub fn validate_git_rel_path(rel_path: &str) -> Result<(), AtlasError> {
+    if rel_path.is_empty()
+        || rel_path.starts_with('-')
+        || rel_path.starts_with('/')
+        || rel_path.len() > 1024
+        || rel_path.chars().any(char::is_control)
+        || rel_path.split('/').any(|seg| seg == "..")
+    {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("invalid relative git path '{rel_path}'"),
+        ));
+    }
+    Ok(())
+}
+
+/// Builds a safe read-only `git status --porcelain=v1 --branch` argv (`SEC-003`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` fails validation.
+pub fn build_git_status_argv(repo_path: &str) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    Ok(vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "status".to_string(),
+        "--porcelain=v1".to_string(),
+        "--branch".to_string(),
+    ])
+}
+
+/// Builds a safe read-only `git log` argv (`SEC-003`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` fails validation or `count == 0`.
+pub fn build_git_log_argv(repo_path: &str, count: u32) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    if count == 0 {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            "git log count must be >= 1",
+        ));
+    }
+    Ok(vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "log".to_string(),
+        "-n".to_string(),
+        count.clamp(1, 100).to_string(),
+        "--oneline".to_string(),
+        "--no-decorate".to_string(),
+    ])
+}
+
+/// Builds a safe read-only `git diff --no-ext-diff --no-color` argv (`SEC-003`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` or `rel_file` fails validation.
+pub fn build_git_diff_argv(
+    repo_path: &str,
+    rel_file: Option<&str>,
+) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    let mut argv = vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "diff".to_string(),
+        "--no-ext-diff".to_string(),
+        "--no-color".to_string(),
+    ];
+    if let Some(f) = rel_file {
+        validate_git_rel_path(f)?;
+        argv.push("--".to_string());
+        argv.push(f.to_string());
+    }
+    Ok(argv)
+}
+
 /// Parses simplified output from `systemctl list-units --type=service --all --no-legend --plain`.
 #[must_use]
 pub fn parse_systemd_units(output: &str) -> Vec<SystemdUnit> {
@@ -450,5 +553,54 @@ mod tests {
         assert!(!lower.contains("showconf"));
         assert!(!lower.contains("private-key"));
         assert!(!lower.contains("preshared-key"));
+    }
+
+    #[test]
+    fn builds_safe_git_bridge_argv_and_blocks_traversal_and_options() {
+        assert_eq!(
+            build_git_status_argv("/srv/app").expect("status"),
+            vec![
+                "git",
+                "-C",
+                "/srv/app",
+                "status",
+                "--porcelain=v1",
+                "--branch"
+            ]
+        );
+        assert_eq!(
+            build_git_log_argv("/srv/app", 200).expect("log"),
+            vec![
+                "git",
+                "-C",
+                "/srv/app",
+                "log",
+                "-n",
+                "100",
+                "--oneline",
+                "--no-decorate"
+            ]
+        );
+        let diff = build_git_diff_argv("/srv/app", Some("src/main.rs")).expect("diff");
+        assert!(diff.contains(&"--no-ext-diff".to_string()));
+        assert_eq!(diff[diff.len() - 2], "--");
+        assert_eq!(diff[diff.len() - 1], "src/main.rs");
+
+        assert_eq!(
+            build_git_status_argv("relative/path").unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            build_git_diff_argv("/srv/app", Some("../.env"))
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            build_git_diff_argv("/srv/app", Some("--ext-diff"))
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
     }
 }

@@ -13,9 +13,10 @@ use ssh_atlas_probe::os_detect::{
 };
 use ssh_atlas_probe::{
     ContainerRuntime, build_container_list_argv, build_dead_man_arm_argv,
-    build_fs_list_detailed_argv, build_host_vitals_argv, build_journal_tail_filtered_argv,
-    build_net_inspect_argv, build_snap_services_argv, build_timers_argv, build_unit_show_argv,
-    parse_ss_listening, parse_systemd_units,
+    build_fs_list_detailed_argv, build_git_diff_argv, build_git_log_argv, build_git_status_argv,
+    build_host_vitals_argv, build_journal_tail_filtered_argv, build_net_inspect_argv,
+    build_snap_services_argv, build_timers_argv, build_unit_show_argv, parse_ss_listening,
+    parse_systemd_units,
 };
 use ssh_atlas_redact::redact_secrets;
 use ssh_atlas_snapshot::{load_persisted_snapshot, persist_snapshot};
@@ -701,7 +702,7 @@ pub fn cmd_probe(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
     let host = rest.get(1).ok_or_else(|| {
         AtlasError::new(
             ErrorCode::InvalidInput,
-            "usage: ssh-atlas probe <detect|fs|list-detailed|read|read-raw|write|rollback|upload|download|units|timers|unit-show|snap-services|vitals|net|journal|containers|ports> <host> [args]",
+            "usage: ssh-atlas probe <detect|fs|list-detailed|read|read-raw|write|rollback|upload|download|units|timers|unit-show|snap-services|vitals|net|git-status|git-log|git-diff|journal|containers|ports> <host> [args]",
         )
     })?;
     validate_host_alias(host)?;
@@ -916,6 +917,62 @@ pub fn cmd_probe(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
         }
         "net" => {
             let cmd = build_net_inspect_argv();
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            let (redacted, _) = redact_secrets(&res.stdout);
+            print!("{redacted}");
+            Ok(())
+        }
+        "git-status" => {
+            let repo = rest.get(2).ok_or_else(|| {
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    "usage: ssh-atlas probe git-status <host> <repo_path>",
+                )
+            })?;
+            let cmd = build_git_status_argv(repo)?;
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            let (redacted, _) = redact_secrets(&res.stdout);
+            print!("{redacted}");
+            Ok(())
+        }
+        "git-log" => {
+            let repo = rest.get(2).ok_or_else(|| {
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    "usage: ssh-atlas probe git-log <host> <repo_path> [count]",
+                )
+            })?;
+            let count: u32 = rest.get(3).and_then(|s| s.parse().ok()).unwrap_or(20);
+            let cmd = build_git_log_argv(repo, count)?;
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            let (redacted, _) = redact_secrets(&res.stdout);
+            print!("{redacted}");
+            Ok(())
+        }
+        "git-diff" => {
+            let repo = rest.get(2).ok_or_else(|| {
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    "usage: ssh-atlas probe git-diff <host> <repo_path> [rel_file]",
+                )
+            })?;
+            let rel_file = rest.get(3).map(String::as_str);
+            if let (Some(policy), Some(rf)) = (&policy_opt, rel_file) {
+                let joined = format!("{}/{}", repo.trim_end_matches('/'), rf);
+                if let ContractDecision::Deny { reason } = policy.evaluate_read(host, &joined) {
+                    return Err(AtlasError::new(ErrorCode::ContractViolation, reason));
+                }
+            }
+            let cmd = build_git_diff_argv(repo, rel_file)?;
             let res = run_openssh_command(host, &cmd)?;
             if res.exit_code != 0 {
                 return Err(format_failure(res.exit_code, &res.stderr));

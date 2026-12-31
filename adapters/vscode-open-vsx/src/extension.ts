@@ -1,16 +1,18 @@
 /**
- * ssh-atlas v0.7.0 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
- * + OS-adaptive Server X-Ray + visual Vitals Dashboard + GUI Approval Inbox
- * + in-memory drift diff + contract-gated MCP companion.
+ * ssh-atlas v0.8.0 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
+ * + OS-adaptive Server X-Ray + visual Vitals Dashboard + Workspace Bridge
+ * (Remote Git, Debug Attach, Task Runner) + GUI Approval Inbox + MCP companion.
  *
  * Works identically in Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae.
  */
 import * as vscode from "vscode";
 import { execFile } from "node:child_process";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  type AddHostPayload,
   type ApprovalTicket,
   classifyGroup,
   isSafeHostTarget,
@@ -20,8 +22,16 @@ import {
   requiresProdConfirmation,
   resolveBinaryPath,
   sha256Hex,
+  validateAddHostPayload,
 } from "./helpers";
 import { renderVitalsHtml } from "./vitals_view";
+import { renderAddHostHtml } from "./add_host_view";
+import {
+  DEBUG_PRESETS,
+  buildDebugLaunchConfig,
+  buildRemoteTaskCommand,
+  parseGitStatusPorcelain,
+} from "./workspace_bridge";
 
 let extensionRoot = "";
 let ensuredExecBit = false;
@@ -398,9 +408,17 @@ class XRayProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
       const dashboardBtn = new vscode.TreeItem("Open Vitals Dashboard (Visual Card)", vscode.TreeItemCollapsibleState.None);
       dashboardBtn.iconPath = new vscode.ThemeIcon("dashboard");
       dashboardBtn.command = { command: "sshAtlas.openVitalsDashboard", title: "Open Vitals Dashboard", arguments: [host] };
+      const gitBtn = new vscode.TreeItem("Remote Git (Status / Log / Diff)...", vscode.TreeItemCollapsibleState.None);
+      gitBtn.iconPath = new vscode.ThemeIcon("git-branch");
+      gitBtn.command = { command: "sshAtlas.remoteGit", title: "Remote Git", arguments: [host] };
+      const taskBtn = new vscode.TreeItem("Run Remote Build / Test Task...", vscode.TreeItemCollapsibleState.None);
+      taskBtn.iconPath = new vscode.ThemeIcon("play");
+      taskBtn.command = { command: "sshAtlas.runRemoteTask", title: "Run Remote Task", arguments: [host] };
       return [
         header,
         dashboardBtn,
+        gitBtn,
+        taskBtn,
         new XRayNode(`Files (${this.rootPath})`, "section-files", vscode.TreeItemCollapsibleState.Expanded, this.rootPath),
         new XRayNode("Host Vitals (RAM / OOM / Sysctl)", "section-vitals", vscode.TreeItemCollapsibleState.Collapsed),
         new XRayNode("Services / Units", "section-units", vscode.TreeItemCollapsibleState.Collapsed),
@@ -558,6 +576,9 @@ class ContractsProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
     }
 
     for (const [label, icon, command] of [
+      ["Attach Remote Debugger (SSH Tunnel)...", "debug-alt", "sshAtlas.attachDebugger"],
+      ["Remote Git Status & Diff...", "git-branch", "sshAtlas.remoteGit"],
+      ["Run Remote Build / Test Task...", "play", "sshAtlas.runRemoteTask"],
       ["Forward Local Port (Tunnel)...", "arrow-swap", "sshAtlas.portForward"],
       ["MultiExec (Broadcast Command)...", "broadcast", "sshAtlas.multiExec"],
       ["Convert PuTTY .ppk Key...", "key", "sshAtlas.importPpk"],
@@ -648,27 +669,60 @@ export function activate(context: vscode.ExtensionContext): void {
       xrayProvider.setHost(target, "/");
     }),
 
-    vscode.commands.registerCommand("sshAtlas.addHost", async () => {
-      const alias = await vscode.window.showInputBox({ prompt: "Host alias (e.g. prod-web-01)" });
-      if (!alias) return;
-      const hostname = await vscode.window.showInputBox({ prompt: "HostName or IP" });
-      if (!hostname) return;
-      const user = await vscode.window.showInputBox({ prompt: "SSH User (e.g. ubuntu, root, deploy)" });
-      if (!user) return;
-      const port = (await vscode.window.showInputBox({ prompt: "SSH Port", value: "22" })) || "22";
-      const jump = await vscode.window.showInputBox({ prompt: "Optional ProxyJump bastion" });
-      const identity = await vscode.window.showInputBox({ prompt: "Optional IdentityFile path" });
-      const args = ["host", "add", "--alias", alias, "--hostname", hostname, "--user", user, "--port", port];
-      if (jump) args.push("--jump", jump);
-      if (identity) args.push("--identity", identity);
-      try {
-        const res = await runAtlas(args, wsPath());
-        hostsProvider.refresh();
-        xrayProvider.setHost(alias, "/");
-        void vscode.window.showInformationMessage(res.trim());
-      } catch (err) {
-        void vscode.window.showErrorMessage(`Add host failed: ${(err as Error).message}`);
-      }
+    vscode.commands.registerCommand("sshAtlas.addHost", () => {
+      const panel = vscode.window.createWebviewPanel(
+        "sshAtlas.addHostForm",
+        "Add New SSH Host",
+        vscode.ViewColumn.One,
+        { enableScripts: true, retainContextWhenHidden: true },
+      );
+      const nonce = crypto.randomBytes(16).toString("base64");
+      panel.webview.html = renderAddHostHtml(hostsProvider.getAliases(), nonce);
+
+      panel.webview.onDidReceiveMessage(
+        async (msg: { type?: string; payload?: AddHostPayload }) => {
+          if (msg.type === "cancel") {
+            panel.dispose();
+            return;
+          }
+          if (msg.type === "browseKey") {
+            const sshDir = path.join(os.homedir(), ".ssh");
+            const defaultUri = fs.existsSync(sshDir) ? vscode.Uri.file(sshDir) : vscode.Uri.file(os.homedir());
+            const picked = await vscode.window.showOpenDialog({
+              canSelectMany: false,
+              defaultUri,
+              title: "Select SSH Private Key (Path Only — Never Copied)",
+            });
+            if (picked?.[0]) {
+              void panel.webview.postMessage({ type: "identitySelected", path: picked[0].fsPath });
+            }
+            return;
+          }
+          if (msg.type === "save" && msg.payload) {
+            const check = validateAddHostPayload(msg.payload);
+            if (!check.ok) {
+              void panel.webview.postMessage({ type: "error", message: check.error });
+              return;
+            }
+            try {
+              const res = await runAtlas(check.value.args, wsPath());
+              hostsProvider.refresh();
+              if (check.value.inspectAfter) {
+                xrayProvider.setHost(check.value.alias, "/");
+              }
+              void vscode.window.showInformationMessage(res.trim());
+              panel.dispose();
+              if (check.value.installKeyAfter) {
+                await vscode.commands.executeCommand("sshAtlas.installKey", new HostNode(check.value.alias, "", "Other"));
+              }
+            } catch (err) {
+              void panel.webview.postMessage({ type: "error", message: (err as Error).message });
+            }
+          }
+        },
+        undefined,
+        context.subscriptions,
+      );
     }),
 
     vscode.commands.registerCommand("sshAtlas.installKey", async (node?: HostNode) => {
@@ -903,6 +957,190 @@ export function activate(context: vscode.ExtensionContext): void {
       } catch (err) {
         void vscode.window.showErrorMessage(`Reject failed: ${(err as Error).message}`);
       }
+    }),
+
+    vscode.commands.registerCommand("sshAtlas.attachDebugger", async (arg?: string | HostNode) => {
+      const target =
+        typeof arg === "string"
+          ? arg
+          : arg?.alias ?? xrayProvider.activeHost ?? (await resolveHostTarget());
+      if (!target || !isSafeHostTarget(target)) {
+        if (target) void vscode.window.showErrorMessage(`Invalid host target '${target}'`);
+        return;
+      }
+      const picked = await vscode.window.showQuickPick(
+        DEBUG_PRESETS.map((p) => ({ label: p.label, description: `default port ${p.defaultPort}`, preset: p })),
+        { placeHolder: `Select remote debugger runtime on ${target}` },
+      );
+      if (!picked) return;
+      const portStr = await vscode.window.showInputBox({
+        prompt: "Local & remote debugger port (127.0.0.1)",
+        value: String(picked.preset.defaultPort),
+      });
+      if (!portStr) return;
+      const port = Number.parseInt(portStr, 10);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        void vscode.window.showErrorMessage("Invalid port (1..65535).");
+        return;
+      }
+      const remoteRoot = await vscode.window.showInputBox({
+        prompt: "Remote repository root path",
+        value: xrayProvider.rootPath || "/srv/app",
+      });
+      if (!remoteRoot || !remoteRoot.startsWith("/")) {
+        void vscode.window.showErrorMessage("Remote root must be an absolute POSIX path.");
+        return;
+      }
+      const spec = `127.0.0.1:${port}`;
+      const term = vscode.window.createTerminal({
+        name: `Debug Tunnel ${port}->${target}`,
+        shellPath: "ssh",
+        shellArgs: ["-o", "StrictHostKeyChecking=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ForwardAgent=no", "-N", "-L", `127.0.0.1:${port}:${spec}`, "--", target],
+      });
+      term.show(true);
+      contractsProvider.addForward(new ForwardNode(`${target}:dbg:${port}`, target, port, spec, term));
+
+      const cfg = buildDebugLaunchConfig(picked.preset.runtime, target, port, remoteRoot);
+      const ws = wsPath();
+      if (ws) {
+        const save = await vscode.window.showInformationMessage(
+          `Debug tunnel open on 127.0.0.1:${port}. Add attach config to .vscode/launch.json?`,
+          "Update launch.json",
+          "Preview Only",
+        );
+        if (save === "Update launch.json") {
+          const vsDir = path.join(ws, ".vscode");
+          const launchPath = path.join(vsDir, "launch.json");
+          let docJson: { version: string; configurations: Record<string, unknown>[] } = {
+            version: "0.2.0",
+            configurations: [],
+          };
+          if (fs.existsSync(launchPath)) {
+            try {
+              const parsed = JSON.parse(fs.readFileSync(launchPath, "utf8")) as {
+                version?: string;
+                configurations?: Record<string, unknown>[];
+              };
+              docJson = {
+                version: parsed.version ?? "0.2.0",
+                configurations: Array.isArray(parsed.configurations) ? parsed.configurations : [],
+              };
+            } catch {
+              void vscode.window.showWarningMessage("Existing launch.json has comments/invalid JSON; previewing snippet instead.");
+              output.clear();
+              output.appendLine(JSON.stringify(cfg, null, 2));
+              output.appendLine(`\n# Start remotely:\n${picked.preset.remoteHint}`);
+              output.show(true);
+              return;
+            }
+          }
+          docJson.configurations.push(cfg);
+          fs.mkdirSync(vsDir, { recursive: true });
+          fs.writeFileSync(launchPath, `${JSON.stringify(docJson, null, 2)}\n`, "utf8");
+          const opened = await vscode.workspace.openTextDocument(vscode.Uri.file(launchPath));
+          await vscode.window.showTextDocument(opened, { preview: true });
+        } else if (save === "Preview Only") {
+          output.clear();
+          output.appendLine(JSON.stringify(cfg, null, 2));
+          output.appendLine(`\n# Start remotely:\n${picked.preset.remoteHint}`);
+          output.show(true);
+        }
+      }
+      output.appendLine(`[ssh-atlas] Start remote debugger:\n  ${picked.preset.remoteHint}`);
+    }),
+
+    vscode.commands.registerCommand("sshAtlas.remoteGit", async (arg?: string | HostNode) => {
+      const target =
+        typeof arg === "string"
+          ? arg
+          : arg?.alias ?? xrayProvider.activeHost ?? (await resolveHostTarget());
+      if (!target || !isSafeHostTarget(target)) {
+        if (target) void vscode.window.showErrorMessage(`Invalid host target '${target}'`);
+        return;
+      }
+      const repoPath = await vscode.window.showInputBox({
+        prompt: `Remote Git repository path on ${target}`,
+        value: xrayProvider.rootPath || "/srv/app",
+      });
+      if (!repoPath || !repoPath.startsWith("/")) {
+        void vscode.window.showErrorMessage("Repository path must be an absolute POSIX path.");
+        return;
+      }
+      try {
+        const [statusRaw, logRaw] = await Promise.all([
+          runAtlas(["probe", "git-status", target, repoPath], wsPath()),
+          runAtlas(["probe", "git-log", target, repoPath, "15"], wsPath()),
+        ]);
+        const report = parseGitStatusPorcelain(statusRaw);
+        const picks: Array<{ label: string; description?: string; action: string; file?: string }> = [
+          { label: "$(diff) View Full Working Tree Diff", description: `branch: ${report.branch}`, action: "diff-all" },
+          { label: "$(history) View Recent 15 Commits", description: repoPath, action: "log" },
+          ...report.changes.map((c) => ({
+            label: `$(file-text) ${c.file}`,
+            description: c.code,
+            action: "diff-file",
+            file: c.file,
+          })),
+        ];
+        const chosen = await vscode.window.showQuickPick(picks, {
+          placeHolder: `${target}:${repoPath} (${report.branch}) — ${report.changes.length} changed file(s)`,
+        });
+        if (!chosen) return;
+        if (chosen.action === "log") {
+          const doc = await vscode.workspace.openTextDocument({ content: logRaw || "(no commits)", language: "log" });
+          await vscode.window.showTextDocument(doc, { preview: true });
+          return;
+        }
+        const args = ["probe", "git-diff", target, repoPath];
+        if (chosen.action === "diff-file" && chosen.file) args.push(chosen.file);
+        const diffRaw = await runAtlas(args, wsPath());
+        const doc = await vscode.workspace.openTextDocument({
+          content: diffRaw || "(no unstaged differences)",
+          language: "diff",
+        });
+        await vscode.window.showTextDocument(doc, { preview: true });
+      } catch (err) {
+        void vscode.window.showErrorMessage(`Remote Git failed: ${(err as Error).message}`);
+      }
+    }),
+
+    vscode.commands.registerCommand("sshAtlas.runRemoteTask", async (arg?: string | HostNode) => {
+      const target =
+        typeof arg === "string"
+          ? arg
+          : arg?.alias ?? xrayProvider.activeHost ?? (await resolveHostTarget());
+      if (!target || !isSafeHostTarget(target)) {
+        if (target) void vscode.window.showErrorMessage(`Invalid host target '${target}'`);
+        return;
+      }
+      const remoteDir = await vscode.window.showInputBox({
+        prompt: `Remote working directory on ${target}`,
+        value: xrayProvider.rootPath || "/srv/app",
+      });
+      if (!remoteDir || !remoteDir.startsWith("/")) {
+        void vscode.window.showErrorMessage("Working directory must be an absolute POSIX path.");
+        return;
+      }
+      const cmd = await vscode.window.showInputBox({
+        prompt: `Build / test command to run on ${target}`,
+        value: "cargo test",
+      });
+      if (!cmd?.trim()) return;
+      if (requiresProdConfirmation(target)) {
+        const confirm = await vscode.window.showWarningMessage(
+          `Run '${cmd}' on Prod/unclassified host '${target}' in '${remoteDir}'?`,
+          { modal: true },
+          "Run Task",
+        );
+        if (confirm !== "Run Task") return;
+      }
+      const remoteCmd = buildRemoteTaskCommand(remoteDir, cmd.trim());
+      const term = vscode.window.createTerminal({
+        name: `Task: ${target}`,
+        shellPath: "ssh",
+        shellArgs: ["-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no", "-t", "--", target, remoteCmd],
+      });
+      term.show(true);
     }),
 
     vscode.commands.registerCommand("sshAtlas.contractCheck", async () => {
