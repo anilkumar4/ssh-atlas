@@ -22,7 +22,7 @@
 ## 2. Observability Signals (Local-First, Zero Unwanted Telemetry)
 - **Structured Logs (`~/.ssh-atlas/logs/daemon.jsonl`):** JSONL with `ts`, `level`, `trace_id`, `caller`, `host_alias`, `tool`, `duration_ms`, `outcome`, `error_code` — **strictly zero secrets, keys, or raw file bodies**; auto-rotated (max 5 × 10 MB).
 - **Local Diagnostics CLI (`ssh-atlas doctor`):** Prints OS, IPC socket health, OpenSSH binary version + PQC support, `ssh-agent` / Win32 pipe status, `~/.ssh/config` syntax check, and audit chain integrity.
-- **Audit Ledger (`~/.ssh-atlas/audit.jsonl`):** Separate tamper-evident hash-chained ledger (`SEC-007`).
+- **Audit Ledger (`.ssh-atlas/.state/audit.jsonl`):** Separate workspace-scoped tamper-evident hash-chained ledger (`SEC-007`).
 - **Optional Future OTel Export (v1.1+):** Disabled by default; enterprise admins may opt into exporting metadata-only spans/metrics to their own internal collector.
 
 ---

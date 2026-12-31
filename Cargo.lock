@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ssh-atlas"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-approval",
  "ssh-atlas-audit",
@@ -23,68 +23,68 @@ dependencies = [
 
 [[package]]
 name = "ssh-atlas-approval"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-core",
 ]
 
 [[package]]
 name = "ssh-atlas-audit"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-core",
 ]
 
 [[package]]
 name = "ssh-atlas-contract"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-core",
 ]
 
 [[package]]
 name = "ssh-atlas-core"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "ssh-atlas-fleet"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "ssh-atlas-ipc"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-core",
 ]
 
 [[package]]
 name = "ssh-atlas-mcp"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-core",
 ]
 
 [[package]]
 name = "ssh-atlas-preflight"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-core",
 ]
 
 [[package]]
 name = "ssh-atlas-probe"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-core",
 ]
 
 [[package]]
 name = "ssh-atlas-redact"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "ssh-atlas-snapshot"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-audit",
  "ssh-atlas-core",
@@ -92,14 +92,14 @@ dependencies = [
 
 [[package]]
 name = "ssh-atlas-sshconfig"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-core",
 ]
 
 [[package]]
 name = "ssh-atlas-transport"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ssh-atlas-core",
  "ssh-atlas-sshconfig",

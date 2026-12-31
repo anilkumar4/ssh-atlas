@@ -81,10 +81,12 @@ export function parseApprovalTickets(output: string): ApprovalTicket[] {
 export interface HostVitalsSummary {
   ramUsedPct: number | null;
   ramDetail: string;
+  memAvailMiB: number | null;
   swapUsedPct: number | null;
   swapDetail: string;
   diskUsedPct: number | null;
   diskDetail: string;
+  diskAvailMiB: number | null;
   kernelPanic: string;
   panicOnOom: string;
   swappiness: string;
@@ -148,16 +150,22 @@ export function parseVitalsReport(output: string): HostVitalsSummary {
   const diskRaw = kv.get("root_used_pct") ?? "";
   const diskNum = Number.parseInt(diskRaw.replace("%", ""), 10);
   const diskUsedPct = Number.isFinite(diskNum) ? diskNum : null;
+  const availKbRaw = kv.get("avail");
+  const availKb = availKbRaw ? Number.parseInt(availKbRaw, 10) : Number.NaN;
+  const diskAvailMiB = Number.isFinite(availKb) ? Math.floor(availKb / 1024) : null;
+  const memAvailMiB = mem.has("MemAvailable") ? Math.floor(ma / 1024) : null;
 
   const fmtMi = (kb: number): string => `${Math.round(kb / 1024)} MiB`;
 
   return {
     ramUsedPct,
     ramDetail: mt > 0 ? `${fmtMi(mt - ma)} / ${fmtMi(mt)} (${fmtMi(ma)} avail)` : "n/a",
+    memAvailMiB,
     swapUsedPct,
     swapDetail: st > 0 ? `${fmtMi(st - sf)} / ${fmtMi(st)}` : "none",
     diskUsedPct,
-    diskDetail: kv.get("avail") ? `${diskRaw} used (${Math.round(Number.parseInt(kv.get("avail")!, 10) / 1024)} MiB free)` : "n/a",
+    diskDetail: availKbRaw ? `${diskRaw} used (${Math.round(availKb / 1024)} MiB free)` : "n/a",
+    diskAvailMiB,
     kernelPanic: kv.get("kernel.panic") ?? "n/a",
     panicOnOom: kv.get("vm.panic_on_oom") ?? "n/a",
     swappiness: kv.get("vm.swappiness") ?? "n/a",
@@ -242,6 +250,117 @@ export function validateAddHostPayload(
       alias,
       inspectAfter: Boolean(payload.inspectAfter),
       installKeyAfter: Boolean(payload.installKeyAfter),
+    },
+  };
+}
+
+export type DevModeBackend = "code-server" | "openvscode-server";
+
+export interface DevModeResourceCheck {
+  ok: boolean;
+  memAvailMiB: number | null;
+  diskAvailMiB: number | null;
+  reasons: string[];
+}
+
+export function checkDevModeResources(
+  vitals: HostVitalsSummary,
+  minRamMiB = 2048,
+  minDiskMiB = 2048,
+): DevModeResourceCheck {
+  const reasons: string[] = [];
+  if (vitals.memAvailMiB === null) {
+    reasons.push("MemAvailable could not be determined from host vitals.");
+  } else if (vitals.memAvailMiB < minRamMiB) {
+    reasons.push(`MemAvailable is ${vitals.memAvailMiB} MiB (< ${minRamMiB} MiB minimum — high OOM risk).`);
+  }
+  if (vitals.diskAvailMiB === null) {
+    reasons.push("Free root disk space could not be determined from host vitals.");
+  } else if (vitals.diskAvailMiB < minDiskMiB) {
+    reasons.push(`Free root disk is ${vitals.diskAvailMiB} MiB (< ${minDiskMiB} MiB minimum).`);
+  }
+  return {
+    ok: reasons.length === 0,
+    memAvailMiB: vitals.memAvailMiB,
+    diskAvailMiB: vitals.diskAvailMiB,
+    reasons,
+  };
+}
+
+export interface DevModeStatus {
+  dirExists: boolean;
+  codeServerBin: string;
+  openvscodeBin: string;
+  runningPid: string;
+  backend: string;
+  port: string;
+  workspace: string;
+}
+
+export function parseDevModeStatus(output: string): DevModeStatus {
+  const kv = new Map<string, string>();
+  for (const raw of output.split(/\r?\n/)) {
+    const line = raw.trim();
+    const eq = line.indexOf("=");
+    if (eq > 0) kv.set(line.slice(0, eq).trim(), line.slice(eq + 1).trim());
+  }
+  return {
+    dirExists: kv.get("dir_exists") === "yes",
+    codeServerBin: kv.get("code_server_bin") ?? "missing",
+    openvscodeBin: kv.get("openvscode_bin") ?? "missing",
+    runningPid: kv.get("running_pid") ?? "none",
+    backend: kv.get("backend") ?? "",
+    port: kv.get("port") ?? "",
+    workspace: kv.get("workspace") ?? "",
+  };
+}
+
+export interface DevModeStartPayload {
+  backend: string;
+  port: string;
+  workspace: string;
+  allowLowRam: boolean;
+  openTarget: string;
+}
+
+export function validateDevModePayload(
+  payload: DevModeStartPayload,
+):
+  | {
+      ok: true;
+      value: {
+        backend: DevModeBackend;
+        port: number;
+        workspace: string;
+        allowLowRam: boolean;
+        openInSimpleBrowser: boolean;
+      };
+    }
+  | { ok: false; error: string } {
+  const backend = payload.backend.trim();
+  if (backend !== "code-server" && backend !== "openvscode-server") {
+    return { ok: false, error: "Backend must be 'code-server' or 'openvscode-server'." };
+  }
+  const portRaw = payload.port.trim();
+  if (!/^\d+$/.test(portRaw)) {
+    return { ok: false, error: "Port must be an integer between 1024 and 65535." };
+  }
+  const port = Number.parseInt(portRaw, 10);
+  if (port < 1024 || port > 65535) {
+    return { ok: false, error: "Port must be unprivileged (1024..65535)." };
+  }
+  const workspace = payload.workspace.trim();
+  if (!workspace.startsWith("/") || /[\r\n\0]/.test(workspace)) {
+    return { ok: false, error: "Remote workspace path must be an absolute POSIX path." };
+  }
+  return {
+    ok: true,
+    value: {
+      backend,
+      port,
+      workspace,
+      allowLowRam: Boolean(payload.allowLowRam),
+      openInSimpleBrowser: payload.openTarget === "simple",
     },
   };
 }

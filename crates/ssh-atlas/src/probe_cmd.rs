@@ -5,18 +5,26 @@ use ssh_atlas_audit::persist::append_entry_to_file;
 use ssh_atlas_audit::sha256_hex;
 use ssh_atlas_contract::{ContractDecision, load_policy_with_extends};
 use ssh_atlas_core::{
-    ApprovalMode, AtlasError, ErrorCode, unix_now_secs, utc_now_iso8601, validate_sha256_hex,
+    ApprovalMode, AtlasError, EnvTier, ErrorCode, unix_now_secs, utc_now_iso8601,
+    validate_sha256_hex,
 };
 use ssh_atlas_preflight::{DeadManSwitch, detect_validator, is_lockout_sensitive_path};
+use ssh_atlas_probe::devmode::{
+    DevModeBackend, build_devmode_secret_payload, build_devmode_start_argv,
+    build_devmode_status_argv, build_devmode_stop_argv, build_devmode_uninstall_argv,
+    build_devmode_write_secret_argv, evaluate_vitals_for_devmode, validate_devmode_port,
+};
 use ssh_atlas_probe::os_detect::{
     RemoteOs, build_os_detect_argv, build_ports_argv, build_units_argv, classify_remote_os,
 };
 use ssh_atlas_probe::{
     ContainerRuntime, build_container_list_argv, build_dead_man_arm_argv,
-    build_fs_list_detailed_argv, build_git_diff_argv, build_git_log_argv, build_git_status_argv,
-    build_host_vitals_argv, build_journal_tail_filtered_argv, build_net_inspect_argv,
-    build_snap_services_argv, build_timers_argv, build_unit_show_argv, parse_ss_listening,
-    parse_systemd_units,
+    build_fs_list_detailed_argv, build_git_commit_argv, build_git_diff_argv,
+    build_git_diff_staged_argv, build_git_discard_argv, build_git_log_argv, build_git_pull_argv,
+    build_git_push_argv, build_git_show_argv, build_git_stage_argv, build_git_status_argv,
+    build_git_unstage_argv, build_host_vitals_argv, build_journal_tail_filtered_argv,
+    build_net_inspect_argv, build_snap_services_argv, build_timers_argv, build_unit_show_argv,
+    parse_ss_listening, parse_systemd_units,
 };
 use ssh_atlas_redact::redact_secrets;
 use ssh_atlas_snapshot::{load_persisted_snapshot, persist_snapshot};
@@ -692,6 +700,373 @@ fn handle_transfer(
     Ok(())
 }
 
+fn classify_host_fallback(host: &str) -> EnvTier {
+    let low = host.to_ascii_lowercase();
+    if low.starts_with("dev") || low.contains("-dev") || low.contains("local") {
+        EnvTier::Dev
+    } else if low.starts_with("stag") || low.contains("-stag") {
+        EnvTier::Staging
+    } else {
+        EnvTier::Prod
+    }
+}
+
+fn check_git_read_policy(
+    policy_opt: Option<&ssh_atlas_contract::ContractPolicy>,
+    host: &str,
+    repo: &str,
+    rel_file: Option<&str>,
+) -> Result<(), AtlasError> {
+    if let Some(policy) = policy_opt {
+        let target = match rel_file {
+            Some(rf) => format!("{}/{}", repo.trim_end_matches('/'), rf),
+            None => repo.to_string(),
+        };
+        if let ContractDecision::Deny { reason } = policy.evaluate_read(host, &target) {
+            return Err(AtlasError::new(ErrorCode::ContractViolation, reason));
+        }
+    }
+    Ok(())
+}
+
+fn check_mutation_policy(
+    workspace: &Path,
+    policy_opt: Option<&ssh_atlas_contract::ContractPolicy>,
+    host: &str,
+    target: &str,
+    approve_prod: bool,
+    caller: &str,
+    check_read_block: bool,
+) -> Result<(), AtlasError> {
+    let Some(policy) = policy_opt else {
+        return Ok(());
+    };
+    if check_read_block {
+        if let ContractDecision::Deny { reason } = policy.evaluate_read(host, target) {
+            record_audit(
+                workspace,
+                caller,
+                host,
+                target,
+                "CONTRACT_VIOLATION",
+                "",
+                "",
+            );
+            return Err(AtlasError::new(ErrorCode::ContractViolation, reason));
+        }
+    }
+    match policy.evaluate_write(host, target) {
+        ContractDecision::Deny { reason } => {
+            record_audit(
+                workspace,
+                caller,
+                host,
+                target,
+                "CONTRACT_VIOLATION",
+                "",
+                "",
+            );
+            Err(AtlasError::new(ErrorCode::ContractViolation, reason))
+        }
+        ContractDecision::RequireGate { approval, .. }
+            if matches!(approval, ApprovalMode::Approve | ApprovalMode::LookOnly)
+                && !approve_prod =>
+        {
+            record_audit(workspace, caller, host, target, "APPROVAL_DENIED", "", "");
+            Err(AtlasError::new(
+                ErrorCode::ApprovalDenied,
+                format!(
+                    "{caller} on '{host}:{target}' requires explicit approval ({approval:?}); pass --approve-prod"
+                ),
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn check_host_gate(
+    workspace: &Path,
+    policy_opt: Option<&ssh_atlas_contract::ContractPolicy>,
+    host: &str,
+    target: &str,
+    approve_prod: bool,
+    caller: &str,
+) -> Result<(), AtlasError> {
+    if let Some(policy) = policy_opt {
+        let (env, _) = policy.classify_host(host);
+        let approval = env.default_approval_mode();
+        if matches!(approval, ApprovalMode::Approve | ApprovalMode::LookOnly) && !approve_prod {
+            record_audit(workspace, caller, host, target, "APPROVAL_DENIED", "", "");
+            return Err(AtlasError::new(
+                ErrorCode::ApprovalDenied,
+                format!(
+                    "{caller} on '{host}' ({env:?}) requires explicit approval; pass --approve-prod"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn handle_git_file_op(
+    workspace: &Path,
+    policy_opt: Option<&ssh_atlas_contract::ContractPolicy>,
+    host: &str,
+    rest: &[String],
+    op: &str,
+) -> Result<(), AtlasError> {
+    let (Some(repo), Some(rel)) = (rest.get(2), rest.get(3)) else {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("usage: ssh-atlas probe {op} <host> <repo_path> <rel_file> [--approve-prod]"),
+        ));
+    };
+    let approve_prod = rest.iter().skip(4).any(|a| a == "--approve-prod");
+    let joined = format!("{}/{}", repo.trim_end_matches('/'), rel);
+    let caller = match op {
+        "git-stage" => "probe_git_stage",
+        "git-unstage" => "probe_git_unstage",
+        _ => "probe_git_discard",
+    };
+    check_mutation_policy(
+        workspace,
+        policy_opt,
+        host,
+        &joined,
+        approve_prod,
+        caller,
+        op == "git-stage",
+    )?;
+    let cmd = match op {
+        "git-stage" => build_git_stage_argv(repo, rel)?,
+        "git-unstage" => build_git_unstage_argv(repo, rel)?,
+        _ => build_git_discard_argv(repo, rel)?,
+    };
+    let res = run_openssh_command(host, &cmd)?;
+    if res.exit_code != 0 {
+        return Err(format_failure(res.exit_code, &res.stderr));
+    }
+    record_audit(workspace, caller, host, &joined, "ok", "", "");
+    let (clean, _) = redact_secrets(&res.stdout);
+    if clean.trim().is_empty() {
+        println!("OK {op} {rel}");
+    } else {
+        print!("{clean}");
+    }
+    Ok(())
+}
+
+fn handle_git_commit(
+    workspace: &Path,
+    policy_opt: Option<&ssh_atlas_contract::ContractPolicy>,
+    host: &str,
+    rest: &[String],
+) -> Result<(), AtlasError> {
+    let repo = rest.get(2).ok_or_else(|| {
+        AtlasError::new(
+            ErrorCode::InvalidInput,
+            "usage: ssh-atlas probe git-commit <host> <repo_path> [--approve-prod] (message on stdin)",
+        )
+    })?;
+    let approve_prod = rest.iter().skip(3).any(|a| a == "--approve-prod");
+    check_host_gate(
+        workspace,
+        policy_opt,
+        host,
+        repo,
+        approve_prod,
+        "probe_git_commit",
+    )?;
+
+    let mut msg_bytes = Vec::new();
+    io::stdin()
+        .take(65_537)
+        .read_to_end(&mut msg_bytes)
+        .map_err(|err| {
+            AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!("failed reading commit message from stdin: {err}"),
+            )
+        })?;
+    if msg_bytes.len() > 65_536 {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            "commit message exceeds 64 KiB limit",
+        ));
+    }
+    let msg_text = String::from_utf8(msg_bytes).map_err(|_| {
+        AtlasError::new(
+            ErrorCode::InvalidInput,
+            "commit message must be valid UTF-8",
+        )
+    })?;
+    if msg_text.trim().is_empty() {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            "commit message must not be empty",
+        ));
+    }
+    let cmd = build_git_commit_argv(repo)?;
+    let res = run_openssh_command_with_stdin(host, &cmd, msg_text.as_bytes())?;
+    if res.exit_code != 0 {
+        return Err(format_failure(res.exit_code, &res.stderr));
+    }
+    record_audit(workspace, "probe_git_commit", host, repo, "ok", "", "");
+    let (clean, _) = redact_secrets(&res.stdout);
+    print!("{clean}");
+    Ok(())
+}
+
+fn verify_devmode_backend_ready(host: &str, backend: DevModeBackend) -> Result<(), AtlasError> {
+    let status_res = run_openssh_command(host, &build_devmode_status_argv())?;
+    if status_res.exit_code != 0 {
+        return Err(format_failure(status_res.exit_code, &status_res.stderr));
+    }
+    let bin_key = match backend {
+        DevModeBackend::CodeServer => "code_server_bin=",
+        DevModeBackend::OpenVsCodeServer => "openvscode_bin=",
+    };
+    let mut running_pid = String::new();
+    let mut bin_missing = true;
+    for raw in status_res.stdout.lines() {
+        let line = raw.trim();
+        if let Some(val) = line.strip_prefix("running_pid=") {
+            if val != "none" && !val.is_empty() {
+                running_pid = val.to_string();
+            }
+        } else if let Some(val) = line.strip_prefix(bin_key) {
+            bin_missing = val == "missing" || val.is_empty();
+        }
+    }
+    if !running_pid.is_empty() {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "Dev Mode is already running on '{host}' (PID {running_pid}); stop it first before restarting or rotating its token"
+            ),
+        ));
+    }
+    if bin_missing {
+        return Err(AtlasError::new(
+            ErrorCode::CapabilityMissing,
+            format!(
+                "{} is not installed on '{host}' (expected in PATH or ~/.local/share/ssh-atlas/devmode/{}); zero remote files written",
+                backend.as_str(),
+                backend.as_str()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn handle_devmode_start(
+    workspace: &Path,
+    policy_opt: Option<&ssh_atlas_contract::ContractPolicy>,
+    host: &str,
+    rest: &[String],
+) -> Result<(), AtlasError> {
+    let (Some(backend_raw), Some(port_raw), Some(remote_ws)) =
+        (rest.get(2), rest.get(3), rest.get(4))
+    else {
+        return Err(AtlasError::new(
+            ErrorCode::InvalidInput,
+            "usage: ssh-atlas probe devmode-start <host> <code-server|openvscode-server> <port> <workspace> [--approve-prod] [--allow-low-ram] (token on stdin)",
+        ));
+    };
+    let backend = DevModeBackend::parse(backend_raw)?;
+    let port: u16 = port_raw.parse().map_err(|_| {
+        AtlasError::new(
+            ErrorCode::InvalidInput,
+            format!("invalid devmode port '{port_raw}'"),
+        )
+    })?;
+    validate_devmode_port(port)?;
+    let approve_prod = rest.iter().skip(5).any(|a| a == "--approve-prod");
+    let allow_low_ram = rest.iter().skip(5).any(|a| a == "--allow-low-ram");
+
+    check_host_gate(
+        workspace,
+        policy_opt,
+        host,
+        remote_ws,
+        approve_prod,
+        "probe_devmode_start",
+    )?;
+
+    // Mandatory pre-flight RAM/disk guard (hard block on Prod/unclassified hosts).
+    let vitals_res = run_openssh_command(host, &build_host_vitals_argv())?;
+    if vitals_res.exit_code != 0 {
+        return Err(format_failure(vitals_res.exit_code, &vitals_res.stderr));
+    }
+    let check = evaluate_vitals_for_devmode(&vitals_res.stdout);
+    let env_tier =
+        policy_opt.map_or_else(|| classify_host_fallback(host), |p| p.classify_host(host).0);
+    if !check.is_safe() {
+        let joined = check.warnings.join("; ");
+        if env_tier == EnvTier::Prod || !allow_low_ram {
+            record_audit(
+                workspace,
+                "probe_devmode_start",
+                host,
+                remote_ws,
+                "PREFLIGHT_FAILED",
+                "",
+                "",
+            );
+            return Err(AtlasError::new(
+                ErrorCode::PreflightFailed,
+                if env_tier == EnvTier::Prod {
+                    format!("Dev Mode hard-blocked on {env_tier:?} host '{host}': {joined}")
+                } else {
+                    format!(
+                        "Dev Mode blocked on '{host}': {joined} (pass --allow-low-ram on non-Prod hosts only to override)"
+                    )
+                },
+            ));
+        }
+    }
+
+    // Verify backend exists and is not already running BEFORE creating any 0600 secret file.
+    verify_devmode_backend_ready(host, backend)?;
+
+    let mut token_raw = String::new();
+    io::stdin()
+        .take(512)
+        .read_to_string(&mut token_raw)
+        .map_err(|err| {
+            AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!("failed reading devmode token from stdin: {err}"),
+            )
+        })?;
+    let token = token_raw.trim_end_matches(['\r', '\n']);
+    let secret_payload = build_devmode_secret_payload(backend, port, token)?;
+
+    let secret_cmd = build_devmode_write_secret_argv(backend);
+    let secret_res = run_openssh_command_with_stdin(host, &secret_cmd, secret_payload.as_bytes())?;
+    if secret_res.exit_code != 0 {
+        return Err(format_failure(secret_res.exit_code, &secret_res.stderr));
+    }
+
+    let start_cmd = build_devmode_start_argv(backend, port, remote_ws)?;
+    let start_res = run_openssh_command(host, &start_cmd)?;
+    if start_res.exit_code != 0 {
+        return Err(format_failure(start_res.exit_code, &start_res.stderr));
+    }
+    record_audit(
+        workspace,
+        "probe_devmode_start",
+        host,
+        &format!("{}:{port}", backend.as_str()),
+        "ok",
+        "",
+        "",
+    );
+    let (clean, _) = redact_secrets(&start_res.stdout);
+    print!("{clean}");
+    Ok(())
+}
+
 /// Dispatches `ssh-atlas probe <subcommand> ...`.
 ///
 /// # Errors
@@ -702,7 +1077,7 @@ pub fn cmd_probe(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
     let host = rest.get(1).ok_or_else(|| {
         AtlasError::new(
             ErrorCode::InvalidInput,
-            "usage: ssh-atlas probe <detect|fs|list-detailed|read|read-raw|write|rollback|upload|download|units|timers|unit-show|snap-services|vitals|net|git-status|git-log|git-diff|journal|containers|ports> <host> [args]",
+            "usage: ssh-atlas probe <detect|fs|list-detailed|read|read-raw|write|rollback|upload|download|units|timers|unit-show|snap-services|vitals|net|git-status|git-log|git-diff|git-diff-staged|git-show|git-stage|git-unstage|git-discard|git-commit|git-push|git-pull|devmode-status|devmode-start|devmode-stop|devmode-uninstall|journal|containers|ports> <host> [args]",
         )
     })?;
     validate_host_alias(host)?;
@@ -932,6 +1307,7 @@ pub fn cmd_probe(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
                     "usage: ssh-atlas probe git-status <host> <repo_path>",
                 )
             })?;
+            check_git_read_policy(policy_opt.as_ref(), host, repo, None)?;
             let cmd = build_git_status_argv(repo)?;
             let res = run_openssh_command(host, &cmd)?;
             if res.exit_code != 0 {
@@ -948,6 +1324,7 @@ pub fn cmd_probe(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
                     "usage: ssh-atlas probe git-log <host> <repo_path> [count]",
                 )
             })?;
+            check_git_read_policy(policy_opt.as_ref(), host, repo, None)?;
             let count: u32 = rest.get(3).and_then(|s| s.parse().ok()).unwrap_or(20);
             let cmd = build_git_log_argv(repo, count)?;
             let res = run_openssh_command(host, &cmd)?;
@@ -966,17 +1343,130 @@ pub fn cmd_probe(rest: &[String], workspace: &Path) -> Result<(), AtlasError> {
                 )
             })?;
             let rel_file = rest.get(3).map(String::as_str);
-            if let (Some(policy), Some(rf)) = (&policy_opt, rel_file) {
-                let joined = format!("{}/{}", repo.trim_end_matches('/'), rf);
-                if let ContractDecision::Deny { reason } = policy.evaluate_read(host, &joined) {
-                    return Err(AtlasError::new(ErrorCode::ContractViolation, reason));
-                }
-            }
+            check_git_read_policy(policy_opt.as_ref(), host, repo, rel_file)?;
             let cmd = build_git_diff_argv(repo, rel_file)?;
             let res = run_openssh_command(host, &cmd)?;
             if res.exit_code != 0 {
                 return Err(format_failure(res.exit_code, &res.stderr));
             }
+            let (redacted, _) = redact_secrets(&res.stdout);
+            print!("{redacted}");
+            Ok(())
+        }
+        "git-diff-staged" => {
+            let repo = rest.get(2).ok_or_else(|| {
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    "usage: ssh-atlas probe git-diff-staged <host> <repo_path> [rel_file]",
+                )
+            })?;
+            let rel_file = rest.get(3).map(String::as_str);
+            check_git_read_policy(policy_opt.as_ref(), host, repo, rel_file)?;
+            let cmd = build_git_diff_staged_argv(repo, rel_file)?;
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            let (redacted, _) = redact_secrets(&res.stdout);
+            print!("{redacted}");
+            Ok(())
+        }
+        "git-show" => {
+            let (Some(repo), Some(rev), Some(rel)) = (rest.get(2), rest.get(3), rest.get(4)) else {
+                return Err(AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    "usage: ssh-atlas probe git-show <host> <repo_path> <head|index> <rel_file>",
+                ));
+            };
+            check_git_read_policy(policy_opt.as_ref(), host, repo, Some(rel.as_str()))?;
+            let cmd = build_git_show_argv(repo, rev, rel)?;
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            let (redacted, _) = redact_secrets(&res.stdout);
+            print!("{redacted}");
+            Ok(())
+        }
+        "git-stage" | "git-unstage" | "git-discard" => {
+            handle_git_file_op(workspace, policy_opt.as_ref(), host, rest, sub)
+        }
+        "git-commit" => handle_git_commit(workspace, policy_opt.as_ref(), host, rest),
+        "git-push" | "git-pull" => {
+            let repo = rest.get(2).ok_or_else(|| {
+                AtlasError::new(
+                    ErrorCode::InvalidInput,
+                    format!("usage: ssh-atlas probe {sub} <host> <repo_path> [--approve-prod]"),
+                )
+            })?;
+            let approve_prod = rest.iter().skip(3).any(|a| a == "--approve-prod");
+            let caller = if sub == "git-push" {
+                "probe_git_push"
+            } else {
+                "probe_git_pull"
+            };
+            check_host_gate(
+                workspace,
+                policy_opt.as_ref(),
+                host,
+                repo,
+                approve_prod,
+                caller,
+            )?;
+            let cmd = if sub == "git-push" {
+                build_git_push_argv(repo)?
+            } else {
+                build_git_pull_argv(repo)?
+            };
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            record_audit(workspace, caller, host, repo, "ok", "", "");
+            let (redacted, _) = redact_secrets(&res.stdout);
+            if redacted.trim().is_empty() {
+                println!("OK {sub} {repo}");
+            } else {
+                print!("{redacted}");
+            }
+            Ok(())
+        }
+        "devmode-status" => {
+            let cmd = build_devmode_status_argv();
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            let (redacted, _) = redact_secrets(&res.stdout);
+            print!("{redacted}");
+            Ok(())
+        }
+        "devmode-start" => handle_devmode_start(workspace, policy_opt.as_ref(), host, rest),
+        "devmode-stop" | "devmode-uninstall" => {
+            let approve_prod = rest.iter().skip(2).any(|a| a == "--approve-prod");
+            let caller = if sub == "devmode-stop" {
+                "probe_devmode_stop"
+            } else {
+                "probe_devmode_uninstall"
+            };
+            check_host_gate(
+                workspace,
+                policy_opt.as_ref(),
+                host,
+                "devmode",
+                approve_prod,
+                caller,
+            )?;
+            let cmd = if sub == "devmode-stop" {
+                build_devmode_stop_argv()
+            } else {
+                build_devmode_uninstall_argv()
+            };
+            let res = run_openssh_command(host, &cmd)?;
+            if res.exit_code != 0 {
+                return Err(format_failure(res.exit_code, &res.stderr));
+            }
+            record_audit(workspace, caller, host, "devmode", "ok", "", "");
             let (redacted, _) = redact_secrets(&res.stdout);
             print!("{redacted}");
             Ok(())

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0 — 2026-12-31
+- **Full Remote Git SCM Panel (Zero Proposed APIs, Zero Remote Node Daemon):**
+  - Native public `vscode.scm.createSourceControl` panel (`ssh-atlas-git`) with **Staged Changes** and **Changes** groups, inline **Stage (`+`)**, **Unstage (`-`)**, and **Discard** (modal destructive confirm) buttons, **Commit** input box streamed over SSH `stdin` (`git commit -F -`, zero CLI quoting), **Pull (`--ff-only`)**, **Push** (modal confirm on `Prod`/unclassified & `Staging`), and **Recent 15 Commits** log viewer.
+  - Clicking any file opens a native side-by-side **in-memory `vscode.diff`** (`HEAD` ↔ `index` or `index` ↔ working tree via `sshatlas-diff:` — zero temp files written to disk).
+  - New Rust CLI subcommands: `probe git-diff-staged`, `git-show <head|index>`, `git-stage`, `git-unstage`, `git-discard`, `git-commit`, `git-push`, and `git-pull` (contract read-block & approval-gate enforced, audit-logged).
+- **Phase 1B Opt-In Dev Mode Launcher (`sshAtlas.devMode` — `code-server` / `openvscode-server`):**
+  - Nonce-locked CSP webview form with live RAM/disk pre-flight guard from `probe vitals` (`MemAvailable < 2048 MiB` or free disk `< 2048 MiB` hard-blocks `Prod`/unclassified hosts and warns with explicit override on non-`Prod`).
+  - Strictly binds to `127.0.0.1` over an SSH `-L` tunnel tracked in `Contracts & Audit`, streams ephemeral 32-byte auth tokens exclusively via SSH `stdin` into `0600` files inside `~/.local/share/ssh-atlas/devmode/` (zero CLI `--password` / `--connection-token` flags), validates PID command line before `stop`, and supports clean `uninstall` back to `0` bytes remote.
+
 ## 0.8.0 — 2026-12-31
 - **Phase 1A Workspace Bridge (Zero Proposed APIs, Zero Remote Node Daemon):**
   - **Remote Debug Attach Wizard (`sshAtlas.attachDebugger`):** Hardened SSH `-L 127.0.0.1` tunnel + `.vscode/launch.json` generator/merger for **Python (`debugpy`)**, **Node.js (`--inspect`)**, **Go (`dlv`)**, and **C/C++/Rust (`gdbserver`)**.

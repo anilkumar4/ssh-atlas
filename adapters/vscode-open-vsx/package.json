@@ -2,7 +2,7 @@
   "name": "ssh-atlas",
   "displayName": "SSH Atlas",
   "description": "Agentless Remote SSH Explorer, Server X-Ray, SRE vitals, safe Ctrl+S editing & contract-gated MCP (zero external crates).",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "license": "MIT",
   "publisher": "anilkumar4",
   "icon": "media/icon.png",
@@ -105,8 +105,19 @@
       { "command": "sshAtlas.approveTicket", "title": "Approve HITL Ticket", "icon": "$(check)" },
       { "command": "sshAtlas.rejectTicket", "title": "Reject HITL Ticket", "icon": "$(close)" },
       { "command": "sshAtlas.attachDebugger", "title": "SSH Atlas: Attach Remote Debugger (SSH Tunnel)", "icon": "$(debug-alt)" },
-      { "command": "sshAtlas.remoteGit", "title": "SSH Atlas: Remote Git Status & Diff", "icon": "$(git-branch)" },
-      { "command": "sshAtlas.runRemoteTask", "title": "SSH Atlas: Run Remote Build / Test Task", "icon": "$(play)" }
+      { "command": "sshAtlas.remoteGit", "title": "SSH Atlas: Remote Git SCM Panel", "icon": "$(git-branch)" },
+      { "command": "sshAtlas.runRemoteTask", "title": "SSH Atlas: Run Remote Build / Test Task", "icon": "$(play)" },
+      { "command": "sshAtlas.devMode", "title": "SSH Atlas: Opt-In Dev Mode (code-server / openvscode-server)", "icon": "$(remote)" },
+      { "command": "sshAtlas.scmOpenDiff", "title": "Open Remote Git Diff", "icon": "$(diff)" },
+      { "command": "sshAtlas.scmRefresh", "title": "Refresh Remote Git", "icon": "$(refresh)" },
+      { "command": "sshAtlas.scmStage", "title": "Stage Change", "icon": "$(add)" },
+      { "command": "sshAtlas.scmUnstage", "title": "Unstage Change", "icon": "$(remove)" },
+      { "command": "sshAtlas.scmDiscard", "title": "Discard Changes", "icon": "$(discard)" },
+      { "command": "sshAtlas.scmCommit", "title": "Commit Staged Changes", "icon": "$(check)" },
+      { "command": "sshAtlas.scmPull", "title": "Pull (--ff-only)", "icon": "$(cloud-download)" },
+      { "command": "sshAtlas.scmPush", "title": "Push", "icon": "$(cloud-upload)" },
+      { "command": "sshAtlas.scmLog", "title": "View Recent 15 Commits", "icon": "$(history)" },
+      { "command": "sshAtlas.scmClose", "title": "Close Remote Git SCM", "icon": "$(close)" }
     ],
     "menus": {
       "view/title": [
@@ -131,10 +142,24 @@
         { "command": "sshAtlas.remoteGit", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@4" },
         { "command": "sshAtlas.attachDebugger", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@5" },
         { "command": "sshAtlas.runRemoteTask", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@6" },
+        { "command": "sshAtlas.devMode", "when": "view == sshAtlas.hosts && viewItem == host", "group": "2_extra@7" },
         { "command": "sshAtlas.editRemoteFile", "when": "view == sshAtlas.xray && viewItem == remoteFile", "group": "inline@1" },
         { "command": "sshAtlas.editRemoteFileSudo", "when": "view == sshAtlas.xray && viewItem == remoteFile", "group": "1_edit@2" },
         { "command": "sshAtlas.downloadFile", "when": "view == sshAtlas.xray && viewItem == remoteFile", "group": "inline@2" },
         { "command": "sshAtlas.viewJournal", "when": "view == sshAtlas.xray && viewItem == unit", "group": "inline@1" }
+      ],
+      "scm/title": [
+        { "command": "sshAtlas.scmCommit", "when": "scmProvider == ssh-atlas-git", "group": "navigation@1" },
+        { "command": "sshAtlas.scmRefresh", "when": "scmProvider == ssh-atlas-git", "group": "navigation@2" },
+        { "command": "sshAtlas.scmPull", "when": "scmProvider == ssh-atlas-git", "group": "navigation@3" },
+        { "command": "sshAtlas.scmPush", "when": "scmProvider == ssh-atlas-git", "group": "navigation@4" },
+        { "command": "sshAtlas.scmLog", "when": "scmProvider == ssh-atlas-git", "group": "1_extra@1" },
+        { "command": "sshAtlas.scmClose", "when": "scmProvider == ssh-atlas-git", "group": "1_extra@2" }
+      ],
+      "scm/resourceState/context": [
+        { "command": "sshAtlas.scmStage", "when": "scmProvider == ssh-atlas-git && scmResourceGroup == working", "group": "inline@1" },
+        { "command": "sshAtlas.scmDiscard", "when": "scmProvider == ssh-atlas-git && scmResourceGroup == working", "group": "inline@2" },
+        { "command": "sshAtlas.scmUnstage", "when": "scmProvider == ssh-atlas-git && scmResourceGroup == staged", "group": "inline@1" }
       ]
     },
     "configuration": {

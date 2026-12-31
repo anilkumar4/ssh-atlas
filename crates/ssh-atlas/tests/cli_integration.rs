@@ -36,7 +36,7 @@ fn cli_version_doctor_catalog_and_contract_work() {
         .output()
         .expect("version");
     assert!(ver.status.success());
-    assert!(String::from_utf8_lossy(&ver.stdout).contains("0.8.0"));
+    assert!(String::from_utf8_lossy(&ver.stdout).contains("0.9.0"));
 
     let cat = Command::new(atlas_bin())
         .args(["mcp", "catalog"])

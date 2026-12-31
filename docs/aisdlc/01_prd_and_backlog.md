@@ -3,7 +3,7 @@
 > **Owner Persona:** `aisdlc-pm-flow-lead`  
 > **Mode:** `greenfield`  
 > **Status:** Gate A **APPROVED** (2026-12-30)  
-> **Product Name:** `ssh-atlas` · **License:** MIT (100% Open Source) · **Core Stack:** Zero-External-Crate Rust (`std`-only, OpenSSH stdio bridge) + Thin TS VS Code/Open VSX Adapter *(current `v0.8.0`; external async crates deferred)*
+> **Product Name:** `ssh-atlas` · **License:** MIT (100% Open Source) · **Core Stack:** Zero-External-Crate Rust (`std`-only, OpenSSH stdio bridge) + Thin TS VS Code/Open VSX Adapter *(current `v0.9.0`; external async crates deferred)*
 
 ---
 
@@ -154,10 +154,10 @@
 | R-003 | Risk | Non-standard POSIX shells (fish, csh, restricted busybox) break probe scripts. | Explicitly execute probes via `/bin/sh -c` with minimal POSIX commands and fallback capability flags (`ADR-002`). | `aisdlc-architect-outcome-lead` |
 | R-004 | Risk | Dead-man's switch rollback timer fails on hosts lacking `at`/`nohup`/`systemd-run`. | Probe timer capability first; fall back to detached background `/bin/sh` subshell with PID file, or require explicit `no-auto-revert` acknowledgement. | `aisdlc-tech-lead` |
 | R-005 | Risk | Open VSX namespace squatting mimics `ssh-atlas`. | Claim exact publisher namespace simultaneously on VS Code Marketplace & Open VSX before public launch (`SEC-009`). | `aisdlc-infra-engineer` |
-| R-006 | Risk | Windows OpenSSH/FIDO2 agent pipe quirks (`\\.\pipe\openssh-ssh-agent`). | Use Go/native Win32 named-pipe agent client + fallback to system `ssh` stdio transport (`ADR-003`). | `aisdlc-software-engineer` |
+| R-006 | Risk | Windows OpenSSH/FIDO2 agent pipe quirks (`\\.\pipe\openssh-ssh-agent`). | Use native Win32 named-pipe agent path + fallback to system `ssh` stdio transport (`ADR-003`). | `aisdlc-software-engineer` |
 
 ### Milestone Sequence
-- **Milestone 0 — Gate A Sign-Off (Now):** Approve product name, `ADR-001` language choice, licensing, and threat model.
+- **Milestone 0 — Gate A Sign-Off (Completed 2026-12-30):** Approved product name, `ADR-001` (currently zero-external-crate `std`-only Rust per `AGENTS.md`), MIT license, and threat model.
 - **Milestone 1 — MVP Core (Weeks 1–3):** `ssh-atlasd`, SSH multiplex + PQC/transport fallback, SFTP/POSIX probe, YAML contract engine, snapshots/rollback, preflight validators, hash-chained audit ledger (`US-002..US-007`, `US-011`).
 - **Milestone 2 — MCP + VS Code/Open VSX GA (Weeks 4–6):** Typed MCP server, HITL approval UI, secret redactor, Server X-Ray sidebar, bastion graph, ranged log tail (`US-001`, `US-008..US-010`).
 - **Milestone 3 — Multi-IDE + Fleet v1.1 (Weeks 7–10):** JetBrains, Neovim, Zed thin adapters, fleet drift diff & canary broadcast (`US-012`), signed release pipeline.

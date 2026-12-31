@@ -2,9 +2,9 @@
 
 # SSH Atlas
 
-**Agentless Remote SSH Explorer, Server X-Ray, Visual Vitals, Workspace Bridge, safe Ctrl+S editing & contract-gated MCP (`v0.8.0`, zero external crates).**
+**Agentless Remote SSH Explorer, Server X-Ray, Visual Vitals, Remote Git SCM, Opt-In Dev Mode, safe Ctrl+S editing & contract-gated MCP (`v0.9.0`, zero external crates).**
 
-[![Release](https://img.shields.io/badge/release-v0.8.0-06B6D4?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/releases)
+[![Release](https://img.shields.io/badge/release-v0.9.0-06B6D4?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/anilkumar4/ssh-atlas/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/anilkumar4/ssh-atlas/actions/workflows/ci.yml)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/anilkumar4.ssh-atlas?style=flat-square&label=VS%20Code%20Installs)](https://marketplace.visualstudio.com/items?itemName=anilkumar4.ssh-atlas)
 [![Open VSX Downloads](https://img.shields.io/open-vsx/dt/anilkumar4/ssh-atlas?style=flat-square&label=Open%20VSX%20Downloads)](https://open-vsx.org/extension/anilkumar4/ssh-atlas)
@@ -26,7 +26,7 @@
 - **Remote Intent Contracts (`.ssh-atlas/*.yaml`):** Tiered YAML v2 schema (`policy.yaml`, `prod.yaml`, `dev.yaml`) with `extends` inheritance (confined to contract dir; children cannot weaken parent key-read blocks), inline comments, traversal normalization, and `.env`/`*.key`/`.aws/credentials`/`.pgpass`/`/etc/gshadow`/`/etc/wireguard/**` read blocking.
 - **Zero-Secret Typed MCP Server (`ssh-atlas mcp serve`):** Structural RFC 8259 JSON-RPC 2.0 stdio server (`protocolVersion: "2024-11-05"`) implementing **all 20 typed tools** (including `host_vitals` and `net_inspect`) with accurate JSON Schemas, fail-closed policy enforcement on every tool, `shell_exec_safe` disabled in `prod`/`staging`, **GUI HITL Approval Inbox** in the sidebar (`ssh-atlas approval [list|request|approve|reject]`), expanded secret redaction (`>=99%` corpus recall), case-insensitive `<untrusted_remote_data>` boundaries, and cross-process locked audit JSONL.
 - **Visual Host Vitals & In-Memory Drift Diff:** CSP-locked zero-script **Host Vitals Dashboard** webview (RAM/swap/disk meters, SSH `oom_score_adj`, `earlyoom`, `logrotate.timer`, `/var/log/btmp`, public WireGuard status), **in-memory native `vscode.diff` on `DRIFT_CONFLICT`** (zero temp files on disk), and **1-click `.agents/mcp_config.json` setup**.
-- **Zero-Daemon Workspace Bridge (`v0.8.0`):** **Remote Git Status / Log / Diff** (`probe git-*`, `--no-ext-diff`, secret-redacted), **Remote Debug Attach Wizard** (SSH `-L 127.0.0.1` tunnel + `.vscode/launch.json` for `debugpy`, `node --inspect`, `dlv`, `gdbserver`), and **Remote Build / Test Task Runner** (POSIX-quoted cwd + Prod confirmation) — all with zero proposed APIs and zero remote Node.js bloat.
+- **Zero-Daemon Workspace Bridge & Full Remote Git SCM (`v0.9.0`):** Native **Remote Git SCM** panel (`vscode.scm`, Stage / Unstage / Discard / Commit via `stdin` / Pull `--ff-only` / Push / in-memory `vscode.diff` via `sshatlas-diff:` — zero proposed APIs, zero remote daemon), **Remote Debug Attach Wizard** (SSH `-L 127.0.0.1` tunnel + `.vscode/launch.json` for `debugpy`, `node --inspect`, `dlv`, `gdbserver`), **Remote Build / Test Task Runner**, and opt-in **Dev Mode** (`code-server` / `openvscode-server`, `127.0.0.1`-only, `0600` token via `stdin`, `>= 2048 MiB` RAM/disk guard).
 - **Local IPC Daemon (`ssh-atlas daemon`):** Zero-TCP Unix Domain Socket listener (`0700` dir / `0600` socket, bounded reads) on Linux/macOS and live-PID endpoint lifecycle (`start|status|restart|stop`).
 
 ## Quick Start
@@ -60,7 +60,7 @@ npm test
 npm run build
 npx @vscode/vsce package --no-dependencies
 ```
-In Antigravity IDE / VS Code: install from **VS Code Marketplace** / **Open VSX**, or **Extensions (`Ctrl+Shift+X`) → `⋯` → Install from VSIX... → `ssh-atlas-win32-x64-v0.8.0.vsix`**. Platform VSIXes bundle the matching `ssh-atlas` binary automatically (override via **`sshAtlas.binaryPath`** only if desired).
+In Antigravity IDE / VS Code: install from **VS Code Marketplace** / **Open VSX**, or **Extensions (`Ctrl+Shift+X`) → `⋯` → Install from VSIX... → `ssh-atlas-win32-x64-v0.9.0.vsix`**. Platform VSIXes bundle the matching `ssh-atlas` binary automatically (override via **`sshAtlas.binaryPath`** only if desired).
 
 ### 4. Useful CLI Commands
 ```powershell

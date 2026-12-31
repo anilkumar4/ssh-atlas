@@ -1,21 +1,25 @@
 import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
 import {
+  checkDevModeResources,
   classifyGroup,
   escapeHtml,
   isSafeHostTarget,
   joinPosix,
   parseApprovalTickets,
+  parseDevModeStatus,
   parseVitalsReport,
   requiresProdConfirmation,
   resolveBinaryPath,
   sha256Hex,
   validateAddHostPayload,
+  validateDevModePayload,
 } from "../src/helpers.ts";
 import {
   buildDebugLaunchConfig,
   buildRemoteTaskCommand,
   parseGitStatusPorcelain,
+  parseGitStatusSplit,
   posixQuote,
 } from "../src/workspace_bridge.ts";
 
@@ -138,7 +142,7 @@ describe("ssh-atlas VS Code adapter helpers", () => {
   it("validates Add New SSH Host form payload and escapes webview options", () => {
     const ok = validateAddHostPayload({
       alias: "n8n-host",
-      hostname: "161.118.167.192",
+      hostname: "203.0.113.10",
       user: "ubuntu",
       port: "22",
       jump: "bastion-01",
@@ -154,7 +158,7 @@ describe("ssh-atlas VS Code adapter helpers", () => {
         "--alias",
         "n8n-host",
         "--hostname",
-        "161.118.167.192",
+        "203.0.113.10",
         "--user",
         "ubuntu",
         "--port",
@@ -188,6 +192,74 @@ describe("ssh-atlas VS Code adapter helpers", () => {
         identity: "",
         inspectAfter: false,
         installKeyAfter: false,
+      }).ok,
+      false,
+    );
+  });
+
+  it("splits porcelain v1 git status into staged and unstaged SCM groups", () => {
+    const split = parseGitStatusSplit(
+      "## main...origin/main\nMM both.rs\nM  staged.rs\n M work.rs\nA  added.rs\nR  old.txt -> new.txt\n?? untracked.md\n",
+    );
+    assert.equal(split.branch, "main...origin/main");
+    assert.deepEqual(
+      split.staged.map((e) => `${e.indexCode}:${e.file}`),
+      ["M:both.rs", "M:staged.rs", "A:added.rs", "R:new.txt"],
+    );
+    assert.deepEqual(
+      split.unstaged.map((e) => `${e.untracked ? "??" : e.workCode}:${e.file}`),
+      ["M:both.rs", "M:work.rs", "??:untracked.md"],
+    );
+  });
+
+  it("enforces Dev Mode RAM/disk guard and validates Dev Mode payload", () => {
+    const micro = parseVitalsReport(
+      "MemTotal: 975092 kB\nMemAvailable: 788480 kB\n---disk---\nroot_used_pct=8% avail=42647612K\n",
+    );
+    const guardLow = checkDevModeResources(micro);
+    assert.equal(guardLow.ok, false);
+    assert.equal(guardLow.memAvailMiB, 770);
+    assert.equal(guardLow.diskAvailMiB, 41648);
+
+    const beefy = parseVitalsReport(
+      "MemTotal: 8192000 kB\nMemAvailable: 6144000 kB\n---disk---\nroot_used_pct=20% avail=10485760K\n",
+    );
+    assert.equal(checkDevModeResources(beefy).ok, true);
+
+    const status = parseDevModeStatus(
+      "dir_exists=yes\ncode_server_bin=/usr/bin/code-server\nopenvscode_bin=missing\nrunning_pid=1234\nbackend=code-server\nport=8080\nworkspace=/srv/app\n",
+    );
+    assert.equal(status.dirExists, true);
+    assert.equal(status.runningPid, "1234");
+    assert.equal(status.port, "8080");
+
+    assert.equal(
+      validateDevModePayload({
+        backend: "code-server",
+        port: "8080",
+        workspace: "/srv/app",
+        allowLowRam: false,
+        openTarget: "external",
+      }).ok,
+      true,
+    );
+    assert.equal(
+      validateDevModePayload({
+        backend: "code-server",
+        port: "80",
+        workspace: "/srv/app",
+        allowLowRam: false,
+        openTarget: "external",
+      }).ok,
+      false,
+    );
+    assert.equal(
+      validateDevModePayload({
+        backend: "unknown",
+        port: "3000",
+        workspace: "/srv/app",
+        allowLowRam: false,
+        openTarget: "external",
       }).ok,
       false,
     );

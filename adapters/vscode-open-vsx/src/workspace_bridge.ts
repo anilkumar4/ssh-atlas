@@ -94,6 +94,52 @@ export interface GitStatusReport {
   changes: GitStatusEntry[];
 }
 
+export interface GitScmEntry {
+  indexCode: string;
+  workCode: string;
+  file: string;
+  untracked: boolean;
+}
+
+export interface GitStatusSplit {
+  branch: string;
+  staged: GitScmEntry[];
+  unstaged: GitScmEntry[];
+}
+
+export function parseGitStatusSplit(output: string): GitStatusSplit {
+  let branch = "(detached)";
+  const staged: GitScmEntry[] = [];
+  const unstaged: GitScmEntry[] = [];
+
+  for (const rawLine of output.split(/\r?\n/)) {
+    if (!rawLine) continue;
+    if (rawLine.startsWith("## ")) {
+      branch = rawLine.slice(3).trim();
+      continue;
+    }
+    if (rawLine.length < 4) continue;
+    const x = rawLine[0];
+    const y = rawLine[1];
+    const filePart = rawLine.slice(3).trim();
+    const arrowIdx = filePart.indexOf(" -> ");
+    const file = arrowIdx >= 0 ? filePart.slice(arrowIdx + 4).trim() : filePart;
+    if (!file) continue;
+
+    if (x === "?" && y === "?") {
+      unstaged.push({ indexCode: "?", workCode: "?", file, untracked: true });
+      continue;
+    }
+    if (x !== " ") {
+      staged.push({ indexCode: x, workCode: y, file, untracked: false });
+    }
+    if (y !== " ") {
+      unstaged.push({ indexCode: x, workCode: y, file, untracked: false });
+    }
+  }
+  return { branch, staged, unstaged };
+}
+
 export function parseGitStatusPorcelain(output: string): GitStatusReport {
   let branch = "(detached)";
   const changes: GitStatusEntry[] = [];

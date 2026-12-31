@@ -2,7 +2,7 @@
 
 > **Owner Persona:** `aisdlc-security-governance`  
 > **Mode:** `greenfield` (Design-Phase Threat Model for Gate A)  
-> **Status:** Draft for Gate A Approval  
+> **Status:** Gate A Approved (`v0.9.0` controls enforced)  
 > **Linked Docs:** [`01_prd_and_backlog.md`](01_prd_and_backlog.md) · [`02_architecture_and_adrs.md`](02_architecture_and_adrs.md) · [`03_tech_spec_and_tasks.md`](03_tech_spec_and_tasks.md)
 
 ---

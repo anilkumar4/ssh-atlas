@@ -1,7 +1,7 @@
 /**
- * ssh-atlas v0.8.0 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
- * + OS-adaptive Server X-Ray + visual Vitals Dashboard + Workspace Bridge
- * (Remote Git, Debug Attach, Task Runner) + GUI Approval Inbox + MCP companion.
+ * ssh-atlas v0.9.0 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
+ * + OS-adaptive Server X-Ray + visual Vitals Dashboard + Remote Git SCM Panel
+ * + Opt-In Dev Mode (code-server / openvscode-server) + GUI Approval Inbox + MCP companion.
  *
  * Works identically in Antigravity, VS Code, Cursor, Windsurf, VSCodium, Kiro, and Trae.
  */
@@ -14,23 +14,28 @@ import * as path from "node:path";
 import {
   type AddHostPayload,
   type ApprovalTicket,
+  type DevModeStartPayload,
+  checkDevModeResources,
   classifyGroup,
   isSafeHostTarget,
   joinPosix,
   parseApprovalTickets,
+  parseDevModeStatus,
   parseVitalsReport,
   requiresProdConfirmation,
   resolveBinaryPath,
   sha256Hex,
   validateAddHostPayload,
+  validateDevModePayload,
 } from "./helpers";
 import { renderVitalsHtml } from "./vitals_view";
 import { renderAddHostHtml } from "./add_host_view";
+import { renderDevModeHtml } from "./devmode_view";
+import { RemoteScmManager } from "./remote_scm";
 import {
   DEBUG_PRESETS,
   buildDebugLaunchConfig,
   buildRemoteTaskCommand,
-  parseGitStatusPorcelain,
 } from "./workspace_bridge";
 
 let extensionRoot = "";
@@ -408,17 +413,21 @@ class XRayProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
       const dashboardBtn = new vscode.TreeItem("Open Vitals Dashboard (Visual Card)", vscode.TreeItemCollapsibleState.None);
       dashboardBtn.iconPath = new vscode.ThemeIcon("dashboard");
       dashboardBtn.command = { command: "sshAtlas.openVitalsDashboard", title: "Open Vitals Dashboard", arguments: [host] };
-      const gitBtn = new vscode.TreeItem("Remote Git (Status / Log / Diff)...", vscode.TreeItemCollapsibleState.None);
+      const gitBtn = new vscode.TreeItem("Remote Git SCM (Stage / Commit / Push)...", vscode.TreeItemCollapsibleState.None);
       gitBtn.iconPath = new vscode.ThemeIcon("git-branch");
-      gitBtn.command = { command: "sshAtlas.remoteGit", title: "Remote Git", arguments: [host] };
+      gitBtn.command = { command: "sshAtlas.remoteGit", title: "Remote Git SCM", arguments: [host] };
       const taskBtn = new vscode.TreeItem("Run Remote Build / Test Task...", vscode.TreeItemCollapsibleState.None);
       taskBtn.iconPath = new vscode.ThemeIcon("play");
       taskBtn.command = { command: "sshAtlas.runRemoteTask", title: "Run Remote Task", arguments: [host] };
+      const devModeBtn = new vscode.TreeItem("Opt-In Dev Mode (code-server / openvscode)...", vscode.TreeItemCollapsibleState.None);
+      devModeBtn.iconPath = new vscode.ThemeIcon("remote");
+      devModeBtn.command = { command: "sshAtlas.devMode", title: "Opt-In Dev Mode", arguments: [host] };
       return [
         header,
         dashboardBtn,
         gitBtn,
         taskBtn,
+        devModeBtn,
         new XRayNode(`Files (${this.rootPath})`, "section-files", vscode.TreeItemCollapsibleState.Expanded, this.rootPath),
         new XRayNode("Host Vitals (RAM / OOM / Sysctl)", "section-vitals", vscode.TreeItemCollapsibleState.Collapsed),
         new XRayNode("Services / Units", "section-units", vscode.TreeItemCollapsibleState.Collapsed),
@@ -577,8 +586,9 @@ class ContractsProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
 
     for (const [label, icon, command] of [
       ["Attach Remote Debugger (SSH Tunnel)...", "debug-alt", "sshAtlas.attachDebugger"],
-      ["Remote Git Status & Diff...", "git-branch", "sshAtlas.remoteGit"],
+      ["Remote Git SCM Panel...", "git-branch", "sshAtlas.remoteGit"],
       ["Run Remote Build / Test Task...", "play", "sshAtlas.runRemoteTask"],
+      ["Opt-In Dev Mode (code-server / openvscode)...", "remote", "sshAtlas.devMode"],
       ["Forward Local Port (Tunnel)...", "arrow-swap", "sshAtlas.portForward"],
       ["MultiExec (Broadcast Command)...", "broadcast", "sshAtlas.multiExec"],
       ["Convert PuTTY .ppk Key...", "key", "sshAtlas.importPpk"],
@@ -617,6 +627,13 @@ export function activate(context: vscode.ExtensionContext): void {
   const hostsProvider = new HostsProvider();
   const xrayProvider = new XRayProvider();
   const contractsProvider = new ContractsProvider();
+  const remoteScm = new RemoteScmManager({
+    runAtlas,
+    runAtlasBuffer,
+    diffSink: diffProvider,
+    wsPath,
+  });
+  context.subscriptions.push({ dispose: () => remoteScm.dispose() });
 
   const resolveHostTarget = async (arg?: HostNode): Promise<string | undefined> => {
     if (arg?.alias) return arg.alias;
@@ -1060,48 +1077,180 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       const repoPath = await vscode.window.showInputBox({
         prompt: `Remote Git repository path on ${target}`,
-        value: xrayProvider.rootPath || "/srv/app",
+        value: remoteScm.activeHost === target && remoteScm.activeRepo ? remoteScm.activeRepo : xrayProvider.rootPath || "/srv/app",
       });
       if (!repoPath || !repoPath.startsWith("/")) {
         void vscode.window.showErrorMessage("Repository path must be an absolute POSIX path.");
         return;
       }
-      try {
-        const [statusRaw, logRaw] = await Promise.all([
-          runAtlas(["probe", "git-status", target, repoPath], wsPath()),
-          runAtlas(["probe", "git-log", target, repoPath, "15"], wsPath()),
-        ]);
-        const report = parseGitStatusPorcelain(statusRaw);
-        const picks: Array<{ label: string; description?: string; action: string; file?: string }> = [
-          { label: "$(diff) View Full Working Tree Diff", description: `branch: ${report.branch}`, action: "diff-all" },
-          { label: "$(history) View Recent 15 Commits", description: repoPath, action: "log" },
-          ...report.changes.map((c) => ({
-            label: `$(file-text) ${c.file}`,
-            description: c.code,
-            action: "diff-file",
-            file: c.file,
-          })),
-        ];
-        const chosen = await vscode.window.showQuickPick(picks, {
-          placeHolder: `${target}:${repoPath} (${report.branch}) — ${report.changes.length} changed file(s)`,
-        });
-        if (!chosen) return;
-        if (chosen.action === "log") {
-          const doc = await vscode.workspace.openTextDocument({ content: logRaw || "(no commits)", language: "log" });
-          await vscode.window.showTextDocument(doc, { preview: true });
-          return;
-        }
-        const args = ["probe", "git-diff", target, repoPath];
-        if (chosen.action === "diff-file" && chosen.file) args.push(chosen.file);
-        const diffRaw = await runAtlas(args, wsPath());
-        const doc = await vscode.workspace.openTextDocument({
-          content: diffRaw || "(no unstaged differences)",
-          language: "diff",
-        });
-        await vscode.window.showTextDocument(doc, { preview: true });
-      } catch (err) {
-        void vscode.window.showErrorMessage(`Remote Git failed: ${(err as Error).message}`);
+      await remoteScm.open(target, repoPath);
+      await vscode.commands.executeCommand("workbench.view.scm");
+    }),
+
+    vscode.commands.registerCommand("sshAtlas.scmOpenDiff", (arg?: vscode.SourceControlResourceState | vscode.Uri) => remoteScm.openDiff(arg)),
+    vscode.commands.registerCommand("sshAtlas.scmRefresh", () => remoteScm.refresh()),
+    vscode.commands.registerCommand("sshAtlas.scmStage", (arg?: vscode.SourceControlResourceState) => remoteScm.stage(arg)),
+    vscode.commands.registerCommand("sshAtlas.scmUnstage", (arg?: vscode.SourceControlResourceState) => remoteScm.unstage(arg)),
+    vscode.commands.registerCommand("sshAtlas.scmDiscard", (arg?: vscode.SourceControlResourceState) => remoteScm.discard(arg)),
+    vscode.commands.registerCommand("sshAtlas.scmCommit", () => remoteScm.commit()),
+    vscode.commands.registerCommand("sshAtlas.scmPull", () => remoteScm.pull()),
+    vscode.commands.registerCommand("sshAtlas.scmPush", () => remoteScm.push()),
+    vscode.commands.registerCommand("sshAtlas.scmLog", () => remoteScm.showLog()),
+    vscode.commands.registerCommand("sshAtlas.scmClose", () => {
+      remoteScm.dispose();
+      void vscode.window.showInformationMessage("Closed Remote Git SCM panel.");
+    }),
+
+    vscode.commands.registerCommand("sshAtlas.devMode", async (arg?: string | HostNode) => {
+      const target =
+        typeof arg === "string"
+          ? arg
+          : arg?.alias ?? xrayProvider.activeHost ?? (await resolveHostTarget());
+      if (!target || !isSafeHostTarget(target)) {
+        if (target) void vscode.window.showErrorMessage(`Invalid host target '${target}'`);
+        return;
       }
+      const isProdLike = requiresProdConfirmation(target);
+      const panel = vscode.window.createWebviewPanel(
+        "sshAtlas.devModeView",
+        `Dev Mode: ${target}`,
+        vscode.ViewColumn.One,
+        { enableScripts: true, retainContextWhenHidden: true },
+      );
+
+      const loadState = async (): Promise<void> => {
+        try {
+          const [vitalsRaw, statusRaw] = await Promise.all([
+            runAtlas(["probe", "vitals", target], wsPath()),
+            runAtlas(["probe", "devmode-status", target], wsPath()),
+          ]);
+          const vitals = parseVitalsReport(vitalsRaw);
+          const check = checkDevModeResources(vitals);
+          const status = parseDevModeStatus(statusRaw);
+          const nonce = crypto.randomBytes(16).toString("base64");
+          panel.webview.html = renderDevModeHtml(
+            target,
+            isProdLike,
+            vitals,
+            check,
+            status,
+            status.workspace || xrayProvider.rootPath || "/srv/app",
+            nonce,
+          );
+        } catch (err) {
+          void vscode.window.showErrorMessage(`Dev Mode status check failed: ${(err as Error).message}`);
+          panel.dispose();
+        }
+      };
+
+      await loadState();
+
+      panel.webview.onDidReceiveMessage(
+        async (msg: { type?: string; payload?: DevModeStartPayload }) => {
+          if (msg.type === "refresh") {
+            await loadState();
+            return;
+          }
+          if (msg.type === "stop") {
+            const args = ["probe", "devmode-stop", target];
+            if (isProdLike) {
+              const confirm = await vscode.window.showWarningMessage(
+                `Stop remote Dev Mode server on '${target}'?`,
+                { modal: true },
+                "Stop",
+              );
+              if (confirm !== "Stop") return;
+              args.push("--approve-prod");
+            }
+            try {
+              const res = await runAtlas(args, wsPath());
+              void vscode.window.showInformationMessage(res.trim());
+              await loadState();
+            } catch (err) {
+              void panel.webview.postMessage({ type: "error", message: (err as Error).message });
+            }
+            return;
+          }
+          if (msg.type === "uninstall") {
+            const confirm = await vscode.window.showWarningMessage(
+              `Uninstall Dev Mode (~/.local/share/ssh-atlas/devmode) and delete its token file on '${target}'?`,
+              { modal: true },
+              "Uninstall",
+            );
+            if (confirm !== "Uninstall") return;
+            const args = ["probe", "devmode-uninstall", target];
+            if (isProdLike) args.push("--approve-prod");
+            try {
+              const res = await runAtlas(args, wsPath());
+              void vscode.window.showInformationMessage(res.trim());
+              await loadState();
+            } catch (err) {
+              void panel.webview.postMessage({ type: "error", message: (err as Error).message });
+            }
+            return;
+          }
+          if (msg.type === "start" && msg.payload) {
+            const check = validateDevModePayload(msg.payload);
+            if (!check.ok) {
+              void panel.webview.postMessage({ type: "error", message: check.error });
+              return;
+            }
+            const v = check.value;
+            const args = ["probe", "devmode-start", target, v.backend, String(v.port), v.workspace];
+            if (isProdLike) {
+              const confirm = await vscode.window.showWarningMessage(
+                `Start ${v.backend} on Prod/unclassified host '${target}' (127.0.0.1:${v.port}, tunnel-only)?`,
+                { modal: true },
+                "Start",
+              );
+              if (confirm !== "Start") return;
+              args.push("--approve-prod");
+            } else if (v.allowLowRam) {
+              args.push("--allow-low-ram");
+            }
+            // Ephemeral 32-byte token streamed via stdin only — never logged or passed on CLI.
+            const token = crypto.randomBytes(32).toString("base64url");
+            try {
+              const res = await runAtlas(args, wsPath(), Buffer.from(`${token}\n`, "utf8"));
+              const spec = `127.0.0.1:${v.port}`;
+              const term = vscode.window.createTerminal({
+                name: `DevMode ${v.port}->${target}`,
+                shellPath: "ssh",
+                shellArgs: [
+                  "-o", "StrictHostKeyChecking=yes",
+                  "-o", "ExitOnForwardFailure=yes",
+                  "-o", "ForwardAgent=no",
+                  "-N", "-L", `127.0.0.1:${v.port}:${spec}`,
+                  "--", target,
+                ],
+              });
+              term.show(true);
+              contractsProvider.addForward(new ForwardNode(`${target}:devmode:${v.port}`, target, v.port, spec, term));
+
+              const url =
+                v.backend === "openvscode-server"
+                  ? `http://127.0.0.1:${v.port}/?tkn=${encodeURIComponent(token)}&folder=${encodeURIComponent(v.workspace)}`
+                  : `http://127.0.0.1:${v.port}/?folder=${encodeURIComponent(v.workspace)}`;
+              if (v.backend === "code-server") {
+                await vscode.env.clipboard.writeText(token);
+                void vscode.window.showInformationMessage(`${res.trim()} — password copied to clipboard (never logged).`);
+              } else {
+                void vscode.window.showInformationMessage(`${res.trim()} — tunnel active on 127.0.0.1:${v.port}.`);
+              }
+              if (v.openInSimpleBrowser) {
+                await vscode.commands.executeCommand("simpleBrowser.show", url);
+              } else {
+                await vscode.env.openExternal(vscode.Uri.parse(url));
+              }
+              await loadState();
+            } catch (err) {
+              void panel.webview.postMessage({ type: "error", message: (err as Error).message });
+            }
+          }
+        },
+        undefined,
+        context.subscriptions,
+      );
     }),
 
     vscode.commands.registerCommand("sshAtlas.runRemoteTask", async (arg?: string | HostNode) => {

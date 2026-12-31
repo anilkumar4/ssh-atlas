@@ -5,6 +5,7 @@
 //! Every user-supplied identifier is strictly allowlist-validated or passed via POSIX
 //! positional argv (`"$1"`) to prevent command injection (`SEC-003`).
 
+pub mod devmode;
 pub mod os_detect;
 
 use ssh_atlas_core::{AtlasError, ErrorCode};
@@ -408,6 +409,159 @@ pub fn build_git_diff_argv(
     Ok(argv)
 }
 
+/// Builds a safe read-only `git diff --cached --no-ext-diff --no-color` argv (`SEC-003`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` or `rel_file` fails validation.
+pub fn build_git_diff_staged_argv(
+    repo_path: &str,
+    rel_file: Option<&str>,
+) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    let mut argv = vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "diff".to_string(),
+        "--cached".to_string(),
+        "--no-ext-diff".to_string(),
+        "--no-color".to_string(),
+    ];
+    if let Some(f) = rel_file {
+        validate_git_rel_path(f)?;
+        argv.push("--".to_string());
+        argv.push(f.to_string());
+    }
+    Ok(argv)
+}
+
+/// Builds a safe read-only `git show` argv for `HEAD:<rel>` or `:<rel>` (index) in-memory diffs.
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path`, `rev`, or `rel_file` fails validation.
+pub fn build_git_show_argv(
+    repo_path: &str,
+    rev: &str,
+    rel_file: &str,
+) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    validate_git_rel_path(rel_file)?;
+    let spec = match rev {
+        "head" => format!("HEAD:{rel_file}"),
+        "index" => format!(":{rel_file}"),
+        other => {
+            return Err(AtlasError::new(
+                ErrorCode::InvalidInput,
+                format!("unsupported git show revision '{other}' (expected 'head' or 'index')"),
+            ));
+        }
+    };
+    Ok(vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "show".to_string(),
+        spec,
+    ])
+}
+
+/// Builds a safe `git add -- <rel>` argv (`SEC-003`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` or `rel_file` fails validation.
+pub fn build_git_stage_argv(repo_path: &str, rel_file: &str) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    validate_git_rel_path(rel_file)?;
+    Ok(vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "add".to_string(),
+        "--".to_string(),
+        rel_file.to_string(),
+    ])
+}
+
+/// Builds a safe `git reset HEAD -- <rel>` argv (never exposes `--hard`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` or `rel_file` fails validation.
+pub fn build_git_unstage_argv(repo_path: &str, rel_file: &str) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    validate_git_rel_path(rel_file)?;
+    Ok(vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "reset".to_string(),
+        "HEAD".to_string(),
+        "--".to_string(),
+        rel_file.to_string(),
+    ])
+}
+
+/// Builds a safe `git checkout -- <rel>` argv for discarding working-tree edits.
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` or `rel_file` fails validation.
+pub fn build_git_discard_argv(repo_path: &str, rel_file: &str) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    validate_git_rel_path(rel_file)?;
+    Ok(vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "checkout".to_string(),
+        "--".to_string(),
+        rel_file.to_string(),
+    ])
+}
+
+/// Builds a safe `git commit -F -` argv (commit message streamed via `stdin`, zero CLI quoting).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` fails validation.
+pub fn build_git_commit_argv(repo_path: &str) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    Ok(vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "commit".to_string(),
+        "-F".to_string(),
+        "-".to_string(),
+    ])
+}
+
+/// Builds a safe `git push` argv (`SEC-003`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` fails validation.
+pub fn build_git_push_argv(repo_path: &str) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    Ok(vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "push".to_string(),
+    ])
+}
+
+/// Builds a safe fast-forward-only `git pull --ff-only` argv (`SEC-003`).
+///
+/// # Errors
+/// Returns [`ErrorCode::InvalidInput`] if `repo_path` fails validation.
+pub fn build_git_pull_argv(repo_path: &str) -> Result<Vec<String>, AtlasError> {
+    validate_repo_path(repo_path)?;
+    Ok(vec![
+        "git".to_string(),
+        "-C".to_string(),
+        repo_path.to_string(),
+        "pull".to_string(),
+        "--ff-only".to_string(),
+    ])
+}
+
 /// Parses simplified output from `systemctl list-units --type=service --all --no-legend --plain`.
 #[must_use]
 pub fn parse_systemd_units(output: &str) -> Vec<SystemdUnit> {
@@ -598,6 +752,60 @@ mod tests {
         );
         assert_eq!(
             build_git_diff_argv("/srv/app", Some("--ext-diff"))
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+    }
+
+    #[test]
+    fn builds_safe_git_scm_mutation_argv_and_blocks_unsafe_paths() {
+        assert_eq!(
+            build_git_stage_argv("/srv/app", "src/lib.rs").expect("stage"),
+            vec!["git", "-C", "/srv/app", "add", "--", "src/lib.rs"]
+        );
+        let unstage = build_git_unstage_argv("/srv/app", "src/lib.rs").expect("unstage");
+        assert_eq!(
+            unstage,
+            vec!["git", "-C", "/srv/app", "reset", "HEAD", "--", "src/lib.rs"]
+        );
+        assert!(!unstage.contains(&"--hard".to_string()));
+        assert_eq!(
+            build_git_discard_argv("/srv/app", "src/lib.rs").expect("discard"),
+            vec!["git", "-C", "/srv/app", "checkout", "--", "src/lib.rs"]
+        );
+        assert_eq!(
+            build_git_commit_argv("/srv/app").expect("commit"),
+            vec!["git", "-C", "/srv/app", "commit", "-F", "-"]
+        );
+        assert_eq!(
+            build_git_pull_argv("/srv/app").expect("pull"),
+            vec!["git", "-C", "/srv/app", "pull", "--ff-only"]
+        );
+        assert_eq!(
+            build_git_push_argv("/srv/app").expect("push"),
+            vec!["git", "-C", "/srv/app", "push"]
+        );
+        let staged_diff =
+            build_git_diff_staged_argv("/srv/app", Some("src/lib.rs")).expect("diff-staged");
+        assert!(staged_diff.contains(&"--cached".to_string()));
+        assert!(staged_diff.contains(&"--no-ext-diff".to_string()));
+        assert_eq!(
+            build_git_show_argv("/srv/app", "head", "src/lib.rs").expect("show head"),
+            vec!["git", "-C", "/srv/app", "show", "HEAD:src/lib.rs"]
+        );
+        assert_eq!(
+            build_git_show_argv("/srv/app", "index", "src/lib.rs").expect("show index"),
+            vec!["git", "-C", "/srv/app", "show", ":src/lib.rs"]
+        );
+        assert_eq!(
+            build_git_show_argv("/srv/app", "evil", "src/lib.rs")
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            build_git_stage_argv("/srv/app", "../.env")
                 .unwrap_err()
                 .code,
             ErrorCode::InvalidInput

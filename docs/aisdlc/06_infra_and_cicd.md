@@ -2,7 +2,7 @@
 
 > **Owner Persona:** `aisdlc-infra-engineer`  
 > **Mode:** `brownfield_verified` (Zero-External-Crate Core + GitHub Actions CI/Release)  
-> **Status:** Active (`v0.8.0` — zero-PAT OIDC Trusted Publishing on VS Code Marketplace & Open VSX)  
+> **Status:** Active (`v0.9.0` — zero-PAT OIDC Trusted Publishing on VS Code Marketplace & Open VSX)  
 > **Linked Docs:** [`02_architecture_and_adrs.md`](02_architecture_and_adrs.md) · [`05_security_and_compliance.md`](05_security_and_compliance.md)
 
 ---
