@@ -142,10 +142,8 @@ fn start_daemon(workspace: &Path, oneshot: bool) -> Result<(), AtlasError> {
     validate_frame(&startup_hdr, 1)?;
 
     #[cfg(unix)]
-    {
-        if !oneshot {
-            return run_unix_socket_daemon(Path::new(&ep), &pid_path);
-        }
+    if !oneshot {
+        return run_unix_socket_daemon(Path::new(&ep), &pid_path);
     }
 
     if oneshot {
@@ -156,18 +154,12 @@ fn start_daemon(workspace: &Path, oneshot: bool) -> Result<(), AtlasError> {
     }
 
     #[cfg(windows)]
-    {
-        println!(
-            "ssh-atlasd registered: endpoint={ep} pid={pid} protocol={PROTOCOL_VERSION}\n\
-             (zero-external-crate Windows build uses direct OpenSSH stdio + MCP stdio transport)"
-        );
-        Ok(())
-    }
+    println!(
+        "ssh-atlasd registered: endpoint={ep} pid={pid} protocol={PROTOCOL_VERSION}\n\
+         (zero-external-crate Windows build uses direct OpenSSH stdio + MCP stdio transport)"
+    );
 
-    #[cfg(not(any(unix, windows)))]
-    {
-        Ok(())
-    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -175,7 +167,7 @@ fn read_bounded_line<R: std::io::BufRead>(
     reader: &mut R,
     limit: usize,
 ) -> Option<Result<String, ()>> {
-    use std::io::Read;
+    use std::io::{BufRead, Read};
     let mut buf = Vec::new();
     let max_read = (limit as u64).saturating_add(1);
     let mut limited = reader.take(max_read);
