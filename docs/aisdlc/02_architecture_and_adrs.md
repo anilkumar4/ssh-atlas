@@ -2,7 +2,7 @@
 
 > **Owner Persona:** `aisdlc-architect-outcome-lead`  
 > **Mode:** `greenfield`  
-> **Status:** Gate A **APPROVED** (2026-12-30) — Active `v0.9.0` Core Locked to **Zero-External-Crate Rust (`std`-only)** *(external `russh`/`tokio` crates deferred; see `AGENTS.md`)*
+> **Status:** Gate A **APPROVED** (2026-12-30) — Active `v0.9.1` Core Locked to **Zero-External-Crate Rust (`std`-only)** *(external `russh`/`tokio` crates deferred; see `AGENTS.md`)*
 > **Linked Docs:** [`01_prd_and_backlog.md`](01_prd_and_backlog.md) · [`05_security_and_compliance.md`](05_security_and_compliance.md)
 
 ---
@@ -184,7 +184,7 @@ erDiagram
 ## 5. Architecture Decision Records (`ADR-*`)
 
 ### ADR-001: Local Core Daemon Language — Rust Static Binary (`russh` + `tokio`)
-- **Status:** Accepted (Gate A Approved 2026-12-30; *active `v0.9.0` core implements zero-external-crate `std`-only Rust per `AGENTS.md` — `russh`/`tokio`/`rmcp` deferred*)
+- **Status:** Accepted (Gate A Approved 2026-12-30; *active `v0.9.1` core implements zero-external-crate `std`-only Rust per `AGENTS.md` — `russh`/`tokio`/`rmcp` deferred*)
 - **Context:** Needs a single futuristic, memory-safe, zero-GC cross-platform local core (`REQ-001`, `REQ-003`, `NFR-007`) with zero external runtime deps, minimal footprint (< 10 MB RAM, 3–8 MB binary), strong async SSH/SFTP multiplexing, Win32 named-pipe support, official MCP SDK (`rmcp`), and clean future WASM plugin sandboxing.
 - **Options Considered:**
   1. **Rust (`russh` + `tokio` + `rmcp`):** Compile-time memory safety, zero GC, smallest binary/RAM, best async tunnel throughput, native Win32 named pipes (`tokio::net::windows::named_pipe`), natural fit for future WASM plugins.
@@ -203,7 +203,7 @@ erDiagram
 - **Consequences & Reversibility:** File watching uses smart polling / on-focus refresh instead of remote `inotify` daemons; keeps host load near zero.
 
 ### ADR-003: Hybrid Pluggable SSH Transport (Native Multiplexed Pool + System OpenSSH Fallback)
-- **Status:** Accepted (active `v0.9.0` transport router + OpenSSH stdio bridge; native `russh` pool deferred)
+- **Status:** Accepted (active `v0.9.1` transport router + OpenSSH stdio bridge; native `russh` pool deferred)
 - **Context:** `REQ-003` — Need Win32 multiplexing, single-touch FIDO2, OpenSSH 10+ PQC (`mlkem768x25519-sha256`), `Match exec`, and zero-trust CLI gateways (Tailscale SSH, Cloudflare `cloudflared`, AWS SSM, Teleport `tsh`).
 - **Options Considered:**
   1. **Pure Rust `russh` only:** Great async multiplexing, lags exotic `Match exec`, SSM/Teleport plugins, and newest OpenSSH PQC features until upstream crates land.

@@ -4,7 +4,7 @@
 > **Mode:** `greenfield`  
 > **Project:** `ssh-atlas` — Universal Remote SSH Explorer, Linux Admin X-Ray & Contract-Gated MCP Server (MIT)  
 > **Date:** 2026-12-30  
-> **Phase Status:** Gate A **APPROVED** · **`v0.9.0` Built** (14 Rust zero-external-crate packages enforced in CI/QA, all 20/20 MCP tools, 13 preflight validators, local IPC daemon lifecycle, persisted snapshots/rollback, LCS diffs, cross-process locked audit ledger, GUI HITL Approval Inbox, in-memory drift diff, CSP-locked Host Vitals Dashboard, Full Remote Git SCM panel, Opt-In Dev Mode launcher, zero-PAT OIDC dual-store CI/CD release workflows)
+> **Phase Status:** Gate A **APPROVED** · **`v0.9.1` Built** (14 Rust zero-external-crate packages enforced in CI/QA, all 20/20 MCP tools, 13 preflight validators, local IPC daemon lifecycle, persisted snapshots/rollback, LCS diffs, cross-process locked audit ledger, GUI HITL Approval Inbox, in-memory drift diff, CSP-locked Host Vitals Dashboard, Full Remote Git SCM panel, Opt-In Dev Mode launcher, zero-PAT OIDC dual-store CI/CD release workflows)
 
 ---
 
@@ -25,7 +25,7 @@
 | Product Docs & Backlog | Keep (Drafted for Gate A) | `docs/aisdlc/01_prd_and_backlog.md` | Medium (name/licensing `[ASSUMED]`) | `aisdlc-pm-flow-lead` |
 | Architecture & ADRs | Keep (Drafted for Gate A) | `docs/aisdlc/02_architecture_and_adrs.md` | Medium (Go vs Rust vs TS ADR-001) | `aisdlc-architect-outcome-lead` |
 | Tech Specs & Standards | Keep (Drafted for Gate B) | `docs/aisdlc/03_tech_spec_and_tasks.md` | Low | `aisdlc-tech-lead` |
-| Source Code & Tests | Implemented (`v0.9.0`, zero external crates) | `crates/*` (14 packages), `adapters/vscode-open-vsx/` | Low | `aisdlc-software-engineer` |
+| Source Code & Tests | Implemented (`v0.9.1`, zero external crates) | `crates/*` (14 packages), `adapters/vscode-open-vsx/` | Low | `aisdlc-software-engineer` |
 | QA Matrix & E2E | Keep (Active Zero-Dep Suite) | `docs/aisdlc/04_qa_scope_and_report.md` | Low (Docker testbed out of scope) | `aisdlc-qa-engineer` |
 | Security & Threat Model | Keep (Drafted for Gate A) | `docs/aisdlc/05_security_and_compliance.md` | High (MCP RCE / prompt injection) | `aisdlc-security-governance` |
 | IaC & CI/CD | Keep (Blueprint) | `docs/aisdlc/06_infra_and_cicd.md` | Low | `aisdlc-infra-engineer` |

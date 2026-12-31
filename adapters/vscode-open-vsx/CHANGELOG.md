@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1 — 2026-12-31
+- **CI/CD & Packaging Hardening:** Upgraded GitHub Actions workflows to Node 24-ready versions (`actions/checkout@v7`, `actions/setup-node@v7`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`, `softprops/action-gh-release@v3`), added `server.json` version-parity validation to `release.yml`, and excluded `media/demo-*.png|gif` from `.vsix` bundles.
+- **Live Verification Update (`COMPATIBILITY.md`):** Confirmed all `Remote Git SCM` operations end-to-end (`status`, `diff`, `diff-staged`, `show head/index`, `stage`, `unstage`, `discard`, `commit` via `stdin`, `push`, `pull --ff-only`, and `log`) plus `Dev Mode` low-RAM hard-block (`775 MiB < 2048 MiB`) on Ubuntu `24.04` (`952 MiB` OCI micro VM).
+
 ## 0.9.0 — 2026-12-31
 - **Full Remote Git SCM Panel (Zero Proposed APIs, Zero Remote Node Daemon):**
   - Native public `vscode.scm.createSourceControl` panel (`ssh-atlas-git`) with **Staged Changes** and **Changes** groups, inline **Stage (`+`)**, **Unstage (`-`)**, and **Discard** (modal destructive confirm) buttons, **Commit** input box streamed over SSH `stdin` (`git commit -F -`, zero CLI quoting), **Pull (`--ff-only`)**, **Push** (modal confirm on `Prod`/unclassified & `Staging`), and **Recent 15 Commits** log viewer.

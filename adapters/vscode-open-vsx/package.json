@@ -2,7 +2,7 @@
   "name": "ssh-atlas",
   "displayName": "SSH Atlas",
   "description": "Agentless Remote SSH Explorer, Server X-Ray, SRE vitals, safe Ctrl+S editing & contract-gated MCP (zero external crates).",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "license": "MIT",
   "publisher": "anilkumar4",
   "icon": "media/icon.png",

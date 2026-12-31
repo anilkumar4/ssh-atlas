@@ -2,9 +2,9 @@
 
 # SSH Atlas
 
-**Agentless Remote SSH Explorer, Server X-Ray, Visual Vitals, Remote Git SCM, Opt-In Dev Mode, safe Ctrl+S editing & contract-gated MCP (`v0.9.0`, zero external crates).**
+**Agentless Remote SSH Explorer, Server X-Ray, Visual Vitals, Remote Git SCM, Opt-In Dev Mode, safe Ctrl+S editing & contract-gated MCP (`v0.9.1`, zero external crates).**
 
-[![Release](https://img.shields.io/badge/release-v0.9.0-06B6D4?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/releases)
+[![Release](https://img.shields.io/badge/release-v0.9.1-06B6D4?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/anilkumar4/ssh-atlas/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/anilkumar4/ssh-atlas/actions/workflows/ci.yml)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/anilkumar4.ssh-atlas?style=flat-square&label=VS%20Code%20Installs)](https://marketplace.visualstudio.com/items?itemName=anilkumar4.ssh-atlas)
 [![Open VSX Downloads](https://img.shields.io/open-vsx/dt/anilkumar4/ssh-atlas?style=flat-square&label=Open%20VSX%20Downloads)](https://open-vsx.org/extension/anilkumar4/ssh-atlas)
@@ -60,7 +60,7 @@ npm test
 npm run build
 npx @vscode/vsce package --no-dependencies
 ```
-In Antigravity IDE / VS Code: install from **VS Code Marketplace** / **Open VSX**, or **Extensions (`Ctrl+Shift+X`) → `⋯` → Install from VSIX... → `ssh-atlas-win32-x64-v0.9.0.vsix`**. Platform VSIXes bundle the matching `ssh-atlas` binary automatically (override via **`sshAtlas.binaryPath`** only if desired).
+In Antigravity IDE / VS Code: install from **VS Code Marketplace** / **Open VSX**, or **Extensions (`Ctrl+Shift+X`) → `⋯` → Install from VSIX... → `ssh-atlas-win32-x64-v0.9.1.vsix`**. Platform VSIXes bundle the matching `ssh-atlas` binary automatically (override via **`sshAtlas.binaryPath`** only if desired).
 
 ### 4. Useful CLI Commands
 ```powershell

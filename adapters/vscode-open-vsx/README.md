@@ -4,7 +4,7 @@
 
 **Agentless Remote SSH Explorer, Server X-Ray, safe Ctrl+S editing & contract-gated MCP (zero external crates).**
 
-[![Version](https://img.shields.io/badge/version-0.9.0-06B6D4?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/releases)
+[![Version](https://img.shields.io/badge/version-0.9.1-06B6D4?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/releases)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/anilkumar4.ssh-atlas?style=flat-square&label=VS%20Code%20Installs)](https://marketplace.visualstudio.com/items?itemName=anilkumar4.ssh-atlas)
 [![Open VSX Downloads](https://img.shields.io/open-vsx/dt/anilkumar4/ssh-atlas?style=flat-square&label=Open%20VSX%20Downloads)](https://open-vsx.org/extension/anilkumar4/ssh-atlas)
 [![GitHub Stars](https://img.shields.io/github/stars/anilkumar4/ssh-atlas?style=flat-square)](https://github.com/anilkumar4/ssh-atlas/stargazers)

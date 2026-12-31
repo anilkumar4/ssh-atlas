@@ -1,5 +1,5 @@
 /**
- * ssh-atlas v0.9.0 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
+ * ssh-atlas v0.9.1 — PuTTY/MobaXterm simplicity + safe Ctrl+S remote editing
  * + OS-adaptive Server X-Ray + visual Vitals Dashboard + Remote Git SCM Panel
  * + Opt-In Dev Mode (code-server / openvscode-server) + GUI Approval Inbox + MCP companion.
  *
